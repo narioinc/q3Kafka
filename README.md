@@ -61,7 +61,21 @@ Quake III Arena's built-in `games.log` only writes minimal text lines and requir
 
 ---
 
-## 4. Building the Mod
+## 4. Installing from a Pre-Built Release Bundle (Recommended — x86)
+
+Every commit to `main` automatically builds and publishes a ready-to-use **Windows x86 (`i386`)** release bundle via GitHub Actions ([`.github/workflows/release.yml`](.github/workflows/release.yml)) — no compiler or Docker required.
+
+1. Download **`kafkaq3-win-x86.zip`** from the [GitHub Releases](https://github.com/narioinc/q3Kafka/releases/latest) page (optional: verify integrity with `kafkaq3-win-x86.zip.sha256`).
+2. Extract the zip directly into your existing `Quake 3 Arena/` directory. This creates `Quake 3 Arena/kafkaq3/` containing:
+   - `qagamex86.dll` (x86 PE32 DLL with statically linked mbedTLS 3.6.2)
+   - `kafka.conf` (external connectivity & topic configuration)
+   - `kafka.cfg`, `description.txt`, `README.md`
+3. Edit `Quake 3 Arena/kafkaq3/kafka.conf` with your Kafka broker, protocol (`PLAINTEXT` or `SSL`), and topics (see Section 6).
+4. Launch Quake III Arena with `+set fs_game kafkaq3 +set sv_pure 0 +set vm_game 0 +set sv_maxclients 16` (see Section 7).
+
+---
+
+## 5. Building from Source (Optional)
 
 ### Step 1: Build the Cross-Compiler Image (one-time)
 
@@ -71,10 +85,11 @@ make builder
 
 This builds the `q3-mingw-builder` Docker image containing `gcc-mingw-w64-i686` and statically compiled `mbedTLS 3.6.2` libraries for both Windows (`i686`) and Linux (`x86_64`).
 
-### Step 2: Compile `qagamex86.dll`
+### Step 2: Compile `qagamex86.dll` or Create the Release Bundle
 
 ```bash
-make dll
+make dll      # compiles build/kafkaq3/qagamex86.dll
+make bundle   # builds build/dist/kafkaq3-win-x86.zip + .sha256
 ```
 
 Output artifacts are placed in `build/kafkaq3/`:
@@ -107,7 +122,7 @@ This tests synchronous and asynchronous multi-topic publishing over both `PLAINT
 
 ---
 
-## 5. Configuration
+## 6. Configuration
 
 ### External Config File (`kafka.conf`)
 
@@ -278,7 +293,7 @@ Open the Quake 3 console (`~`) while in a match:
 
 ---
 
-## 6. Running with an Existing Quake III Arena Install
+## 7. Running with an Existing Quake III Arena Install
 
 ### Step 1: Start a Kafka Broker (or Use Your Own)
 
@@ -338,7 +353,7 @@ In Steam, right-click **Quake III Arena → Properties → Launch Options** and 
 
 ---
 
-## 7. Event Message Formats
+## 8. Event Message Formats
 
 Every Kafka message uses partition key `<map_name>:<player_or_victim_name>` (e.g. `q3dm17:Crash`) and a UTF-8 JSON value.
 
@@ -483,7 +498,7 @@ Every Kafka message uses partition key `<map_name>:<player_or_victim_name>` (e.g
 
 ---
 
-## 8. Troubleshooting
+## 9. Troubleshooting
 
 - **Mod isn't loading (`gamename` still shows `baseq3`)**: Ensure you launched with `+set fs_game kafkaq3 +set sv_pure 0 +set vm_game 0` and that `<Quake 3 Arena>/kafkaq3/qagamex86.dll` exists.
 - **No messages arriving in Kafka**: Open the Quake 3 console (`~`) and run `kafka_status`. Check `enqueued`, `sent`, `failed`, and `last_err`:

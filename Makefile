@@ -3,6 +3,8 @@
 GAME_DIR := mod/game
 BUILD_DIR := build
 MOD_OUT := $(BUILD_DIR)/kafkaq3
+DIST_DIR := $(BUILD_DIR)/dist
+BUNDLE_NAME := kafkaq3-win-x86.zip
 Q3_DIR := /home/narioinc/.steam/debian-installation/steamapps/common/Quake 3 Arena
 
 GAME_SRCS := \
@@ -17,7 +19,7 @@ GAME_SRCS := \
 
 GAME_SRCS_FULL := $(addprefix $(GAME_DIR)/,$(GAME_SRCS))
 
-.PHONY: all builder sync-src dll test install clean
+.PHONY: all builder sync-src dll bundle test install clean
 
 all: dll
 
@@ -42,6 +44,14 @@ dll: sync-src
 	cp mod/kafkaq3/kafka.conf $(MOD_OUT)/kafka.conf
 	cp mod/kafkaq3/kafka.cfg $(MOD_OUT)/kafka.cfg
 	@echo "Built $(MOD_OUT)/qagamex86.dll (with mbedTLS SSL/TLS support)"
+
+bundle: dll
+	mkdir -p $(DIST_DIR)
+	cp README.md $(MOD_OUT)/README.md
+	rm -f $(DIST_DIR)/$(BUNDLE_NAME) $(DIST_DIR)/$(BUNDLE_NAME).sha256
+	(cd $(BUILD_DIR) && zip -r dist/$(BUNDLE_NAME) kafkaq3/qagamex86.dll kafkaq3/kafka.conf kafkaq3/kafka.cfg kafkaq3/description.txt kafkaq3/README.md)
+	(cd $(DIST_DIR) && sha256sum $(BUNDLE_NAME) > $(BUNDLE_NAME).sha256)
+	@echo "Created release bundle: $(DIST_DIR)/$(BUNDLE_NAME)"
 
 test:
 	mkdir -p $(BUILD_DIR)

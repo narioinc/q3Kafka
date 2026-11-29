@@ -1,0 +1,86 @@
+name: Build & Release x86 Bundle
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build MinGW + mbedTLS x86 builder image (cached)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile.builder
+          tags: q3-mingw-builder:latest
+          load: true
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Build x86 qagamex86.dll and release bundle
+        run: |
+          make bundle
+          ls -lh build/dist/
+
+      - name: Verify PE32 x86 architecture and exports
+        run: |
+          file build/kafkaq3/qagamex86.dll | grep -q "PE32 executable.*Intel i386"
+          EXPORTS=$(docker run --rm -v "$PWD:/work" q3-mingw-builder i686-w64-mingw32-objdump -p /work/build/kafkaq3/qagamex86.dll)
+          echo "$EXPORTS" | grep -E "DLL Name:|dllEntry|vmMain"
+          echo "$EXPORTS" | grep -q "dllEntry"
+          echo "$EXPORTS" | grep -q "vmMain"
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: kafkaq3-win-x86
+          path: |
+            build/dist/kafkaq3-win-x86.zip
+            build/dist/kafkaq3-win-x86.zip.sha256
+
+      - name: Create GitHub Release for main commit
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          SHORT_SHA="${GITHUB_SHA::7}"
+          TAG="build-${GITHUB_RUN_NUMBER}-${SHORT_SHA}"
+          COMMIT_MSG="$(git log -1 --pretty=%s)"
+
+          cat > release_notes.md <<EOF
+          ## Quake III Arena Kafka Mod (\`kafkaq3\`) — x86 Release Bundle
+
+          - **Commit**: \`${SHORT_SHA}\` — ${COMMIT_MSG}
+          - **Architecture**: Windows x86 (i386 PE32 \`qagamex86.dll\`, works natively on Windows and under Proton/Wine on Linux)
+          - **TLS**: mbedTLS 3.6.2 statically linked (no external runtime DLLs required)
+
+          ### Quick Install
+          1. Download \`kafkaq3-win-x86.zip\` below.
+          2. Extract it directly into your existing \`Quake 3 Arena/\` installation directory (creates \`Quake 3 Arena/kafkaq3/\`).
+          3. Edit \`Quake 3 Arena/kafkaq3/kafka.conf\` with your Kafka broker, protocol (\`PLAINTEXT\` or \`SSL\`), and topics.
+          4. Launch Quake III Arena with:
+             \`\`\`text
+             +set fs_game kafkaq3 +set sv_pure 0 +set vm_game 0 +set sv_maxclients 16
+             \`\`\`
+          EOF
+
+          gh release create "$TAG" \
+            build/dist/kafkaq3-win-x86.zip \
+            build/dist/kafkaq3-win-x86.zip.sha256 \
+            --target "$GITHUB_SHA" \
+            --title "kafkaq3 x86 (${TAG})" \
+            --notes-file release_notes.md \
+            --latest
