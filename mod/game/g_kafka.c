@@ -44,6 +44,11 @@ extern vmCvar_t g_kafkaPickupsEnabled;
 extern vmCvar_t g_kafkaPlayerOnly;
 extern vmCvar_t g_kafkaLogFile;
 extern vmCvar_t g_kafkaDebug;
+extern vmCvar_t g_kafkaSpawnEnabled;
+extern vmCvar_t g_kafkaSpawnTopic;
+extern vmCvar_t g_kafkaSpawnMaxBots;
+extern vmCvar_t g_kafkaSpawnDefaultSkill;
+extern vmCvar_t g_kafkaSpawnOffsetReset;
 
 typedef struct {
 	int  enabled;
@@ -84,13 +89,28 @@ typedef struct {
 	char topic_pickups_holdable[128];
 	char topic_pickups_team_flag[128];
 
+	/* Dynamic bot spawn consumer settings */
+	int   spawn_enabled;
+	char  spawn_topic[128];
+	int   spawn_max_bots;
+	float spawn_default_skill;
+	int   spawn_from_earliest;
+
 	char loaded_config_path[512];
 } g_kafka_runtime_cfg_t;
+
+#define KAFKA_SPAWN_MAX_NAME 16
+#define KAFKA_SPAWN_HARD_CAP 8
 
 static g_kafka_runtime_cfg_t s_cfg;
 #ifndef Q3_VM
 static kafka_producer_t *s_kafkaProducer = NULL;
+static kafka_consumer_t *s_kafkaConsumer = NULL;
 #endif
+static qboolean s_spawnedBotActive[MAX_CLIENTS];
+static int      s_spawnedBotKickTime[MAX_CLIENTS];
+static int      s_activeSpawnedBots = 0;
+static int      s_totalSpawnedBots = 0;
 static int s_deathSeq = 0;
 static int s_pickupSeq = 0;
 static char s_matchId[64] = {0};
@@ -177,6 +197,16 @@ static void Kafka_ApplyConfigKV( const char *key, const char *val ) {
 		Q_strncpyz( s_cfg.topic_pickups_holdable, val, sizeof(s_cfg.topic_pickups_holdable) );
 	} else if ( Q_stricmp( key, "topic.pickups.team_flag" ) == 0 ) {
 		Q_strncpyz( s_cfg.topic_pickups_team_flag, val, sizeof(s_cfg.topic_pickups_team_flag) );
+	} else if ( Q_stricmp( key, "spawn.enabled" ) == 0 ) {
+		s_cfg.spawn_enabled = atoi( val );
+	} else if ( Q_stricmp( key, "spawn.topic" ) == 0 ) {
+		if ( val[0] ) Q_strncpyz( s_cfg.spawn_topic, val, sizeof(s_cfg.spawn_topic) );
+	} else if ( Q_stricmp( key, "spawn.max_bots" ) == 0 ) {
+		s_cfg.spawn_max_bots = atoi( val );
+	} else if ( Q_stricmp( key, "spawn.default_skill" ) == 0 ) {
+		s_cfg.spawn_default_skill = (float)atof( val );
+	} else if ( Q_stricmp( key, "spawn.offset.reset" ) == 0 ) {
+		s_cfg.spawn_from_earliest = ( Q_stricmp( val, "latest" ) == 0 ) ? 0 : 1;
 	}
 }
 
@@ -234,6 +264,12 @@ static void Kafka_LoadConfig( void ) {
 	Q_strncpyz( s_cfg.topic_deaths, g_kafkaDeathTopic.string[0] ? g_kafkaDeathTopic.string : "quake3-deaths", sizeof(s_cfg.topic_deaths) );
 	Q_strncpyz( s_cfg.topic_pickups, g_kafkaPickupTopic.string[0] ? g_kafkaPickupTopic.string : "quake3-pickups", sizeof(s_cfg.topic_pickups) );
 
+	s_cfg.spawn_enabled = g_kafkaSpawnEnabled.integer;
+	Q_strncpyz( s_cfg.spawn_topic, g_kafkaSpawnTopic.string[0] ? g_kafkaSpawnTopic.string : "spawn", sizeof(s_cfg.spawn_topic) );
+	s_cfg.spawn_max_bots = g_kafkaSpawnMaxBots.integer > 0 ? g_kafkaSpawnMaxBots.integer : KAFKA_SPAWN_HARD_CAP;
+	s_cfg.spawn_default_skill = g_kafkaSpawnDefaultSkill.value > 0 ? g_kafkaSpawnDefaultSkill.value : 2.0f;
+	s_cfg.spawn_from_earliest = ( Q_stricmp( g_kafkaSpawnOffsetReset.string, "latest" ) == 0 ) ? 0 : 1;
+
 	/* 2. Load external config file if present */
 #ifndef Q3_VM
 	if ( g_kafkaConfigFile.string[0] ) {
@@ -245,9 +281,13 @@ static void Kafka_LoadConfig( void ) {
 	}
 #endif
 
-	/* Guarantee non-empty fallback topics */
+	/* Guarantee non-empty fallback topics and enforce spawn cap (1..8) */
 	if ( !s_cfg.topic_deaths[0] ) Q_strncpyz( s_cfg.topic_deaths, "quake3-deaths", sizeof(s_cfg.topic_deaths) );
 	if ( !s_cfg.topic_pickups[0] ) Q_strncpyz( s_cfg.topic_pickups, "quake3-pickups", sizeof(s_cfg.topic_pickups) );
+	if ( !s_cfg.spawn_topic[0] ) Q_strncpyz( s_cfg.spawn_topic, "spawn", sizeof(s_cfg.spawn_topic) );
+	if ( s_cfg.spawn_max_bots < 1 ) s_cfg.spawn_max_bots = 1;
+	if ( s_cfg.spawn_max_bots > KAFKA_SPAWN_HARD_CAP ) s_cfg.spawn_max_bots = KAFKA_SPAWN_HARD_CAP;
+	if ( s_cfg.spawn_default_skill < 1.0f || s_cfg.spawn_default_skill > 5.0f ) s_cfg.spawn_default_skill = 2.0f;
 }
 
 static const char *Kafka_ResolveDeathTopic( const char *eventType ) {
@@ -553,6 +593,22 @@ static void Kafka_StartProducer( void ) {
 	} else {
 		G_Printf( "[KafkaMod] WARNING: Failed to start Kafka producer thread!\n" );
 	}
+
+	if ( s_kafkaConsumer ) {
+		kafka_consumer_destroy( s_kafkaConsumer );
+		s_kafkaConsumer = NULL;
+	}
+	if ( s_cfg.spawn_enabled ) {
+		s_kafkaConsumer = kafka_consumer_create( &cfg, s_cfg.spawn_topic, s_cfg.spawn_from_earliest );
+		if ( s_kafkaConsumer ) {
+			kafka_consumer_set_can_fetch( s_kafkaConsumer, s_activeSpawnedBots < s_cfg.spawn_max_bots ? 1 : 0 );
+			G_Printf( "[KafkaMod] Spawn consumer started -> topic=%s maxBots=%d offsetReset=%s\n",
+				s_cfg.spawn_topic, s_cfg.spawn_max_bots,
+				s_cfg.spawn_from_earliest ? "earliest" : "latest" );
+		} else {
+			G_Printf( "[KafkaMod] WARNING: Failed to start Kafka spawn consumer thread!\n" );
+		}
+	}
 #endif
 }
 
@@ -562,6 +618,10 @@ void G_Kafka_Init( void ) {
 
 	s_deathSeq = 0;
 	s_pickupSeq = 0;
+	memset( s_spawnedBotActive, 0, sizeof(s_spawnedBotActive) );
+	memset( s_spawnedBotKickTime, 0, sizeof(s_spawnedBotKickTime) );
+	s_activeSpawnedBots = 0;
+	s_totalSpawnedBots = 0;
 	Kafka_GetWallClock( iso, sizeof(iso), &epochMs );
 	Com_sprintf( s_matchId, sizeof(s_matchId), "%lld", epochMs );
 
@@ -588,6 +648,14 @@ void G_Kafka_Reconnect( void ) {
 
 void G_Kafka_Shutdown( void ) {
 #ifndef Q3_VM
+	if ( s_kafkaConsumer ) {
+		kafka_consumer_stats_t cst;
+		kafka_consumer_get_stats( s_kafkaConsumer, &cst );
+		G_Printf( "[KafkaMod] Stopping spawn consumer (fetched=%llu spawned=%d errors=%llu)\n",
+			(unsigned long long)cst.fetched, s_totalSpawnedBots, (unsigned long long)cst.errors );
+		kafka_consumer_destroy( s_kafkaConsumer );
+		s_kafkaConsumer = NULL;
+	}
 	if ( s_kafkaProducer ) {
 		kafka_stats_t st;
 		kafka_producer_get_stats( s_kafkaProducer, &st );
@@ -598,6 +666,207 @@ void G_Kafka_Shutdown( void ) {
 			(unsigned long long)st.dropped );
 		kafka_producer_destroy( s_kafkaProducer, 2000 );
 		s_kafkaProducer = NULL;
+	}
+#endif
+}
+
+/* ---------- Spawn message parser (JSON or plain text) ---------- */
+#ifndef Q3_VM
+static void Kafka_SanitizeBotName( const char *in, char *out, int maxChars ) {
+	int o = 0;
+	const char *p = in ? in : "";
+
+	while ( *p && isspace( (unsigned char)*p ) ) p++;
+	while ( *p && o < maxChars ) {
+		unsigned char c = (unsigned char)*p++;
+		if ( c == '\r' || c == '\n' || c == '\\' || c == '"' || c == ';' ) continue;
+		if ( c < 0x20 || c >= 0x7F ) continue;
+		out[o++] = (char)c;
+	}
+	while ( o > 0 && isspace( (unsigned char)out[o - 1] ) ) o--;
+	out[o] = '\0';
+}
+
+static int Kafka_ExtractJsonString( const char *json, const char *key, char *out, int outSize ) {
+	char pattern[64];
+	const char *p;
+	int o = 0;
+
+	Com_sprintf( pattern, sizeof(pattern), "\"%s\"", key );
+	p = strstr( json, pattern );
+	if ( !p ) return 0;
+	p += strlen( pattern );
+	while ( *p && (*p == ' ' || *p == '\t' || *p == ':' || *p == '\r' || *p == '\n') ) p++;
+	if ( *p != '"' ) return 0;
+	p++;
+	while ( *p && *p != '"' && o < outSize - 1 ) {
+		if ( *p == '\\' && p[1] ) p++;
+		out[o++] = *p++;
+	}
+	out[o] = '\0';
+	return 1;
+}
+
+static float Kafka_ExtractJsonFloat( const char *json, const char *key, float defaultVal ) {
+	char pattern[64];
+	const char *p;
+
+	Com_sprintf( pattern, sizeof(pattern), "\"%s\"", key );
+	p = strstr( json, pattern );
+	if ( !p ) return defaultVal;
+	p += strlen( pattern );
+	while ( *p && (*p == ' ' || *p == '\t' || *p == ':' || *p == '"') ) p++;
+	if ( (*p >= '0' && *p <= '9') || *p == '.' ) {
+		return (float)atof( p );
+	}
+	return defaultVal;
+}
+
+static int Kafka_ParseSpawnMessage(
+	const char *raw,
+	char *outName, int outNameSize,
+	char *outBotType, int outBotTypeSize,
+	float *outSkill,
+	char *outTeam, int outTeamSize )
+{
+	const char *p = raw;
+	char nameBuf[64] = {0};
+
+	outName[0] = '\0';
+	outBotType[0] = '\0';
+	outTeam[0] = '\0';
+	*outSkill = s_cfg.spawn_default_skill;
+
+	if ( !raw ) return 0;
+	while ( *p && isspace( (unsigned char)*p ) ) p++;
+	if ( !*p ) return 0;
+
+	if ( *p == '{' ) {
+		/* JSON payload: {"name":"CyberSarge","bot_type":"sarge","skill":3,"team":"red"} */
+		Kafka_ExtractJsonString( p, "name", nameBuf, sizeof(nameBuf) );
+		if ( !Kafka_ExtractJsonString( p, "bot_type", outBotType, outBotTypeSize ) ) {
+			if ( !Kafka_ExtractJsonString( p, "type", outBotType, outBotTypeSize ) ) {
+				Kafka_ExtractJsonString( p, "bot", outBotType, outBotTypeSize );
+			}
+		}
+		Kafka_ExtractJsonString( p, "team", outTeam, outTeamSize );
+		*outSkill = Kafka_ExtractJsonFloat( p, "skill", s_cfg.spawn_default_skill );
+	} else {
+		/* Plain text payload: "Name16Chars [bot_type]" or "Name16Chars,bot_type" or "Name16Chars:bot_type" */
+		char copy[256];
+		char *sep;
+		Q_strncpyz( copy, p, sizeof(copy) );
+		sep = strpbrk( copy, ",:| \t\r\n" );
+		if ( sep ) {
+			char *rest = sep + 1;
+			*sep = '\0';
+			Q_strncpyz( nameBuf, copy, sizeof(nameBuf) );
+			while ( *rest && (isspace( (unsigned char)*rest ) || *rest == ',' || *rest == ':' || *rest == '|') ) rest++;
+			if ( *rest ) {
+				char *end = rest;
+				while ( *end && !isspace( (unsigned char)*end ) && *end != ',' && *end != ':' && *end != '|' ) end++;
+				*end = '\0';
+				Q_strncpyz( outBotType, rest, outBotTypeSize );
+			}
+		} else {
+			Q_strncpyz( nameBuf, copy, sizeof(nameBuf) );
+		}
+	}
+
+	Kafka_SanitizeBotName( nameBuf, outName, (outNameSize - 1 < KAFKA_SPAWN_MAX_NAME) ? (outNameSize - 1) : KAFKA_SPAWN_MAX_NAME );
+	return outName[0] != '\0' ? 1 : 0;
+}
+#endif
+
+void G_Kafka_OnClientDisconnect( int clientNum ) {
+	if ( clientNum < 0 || clientNum >= MAX_CLIENTS ) {
+		return;
+	}
+	if ( s_spawnedBotActive[clientNum] ) {
+		s_spawnedBotActive[clientNum] = qfalse;
+		s_spawnedBotKickTime[clientNum] = 0;
+		if ( s_activeSpawnedBots > 0 ) {
+			s_activeSpawnedBots--;
+		}
+#ifndef Q3_VM
+		if ( s_kafkaConsumer && s_activeSpawnedBots < s_cfg.spawn_max_bots ) {
+			kafka_consumer_set_can_fetch( s_kafkaConsumer, 1 );
+		}
+#endif
+		if ( s_cfg.debug ) {
+			G_Printf( "[KafkaMod][%s] Spawned bot slot %d removed (active=%d/%d)\n",
+				s_cfg.spawn_topic, clientNum, s_activeSpawnedBots, s_cfg.spawn_max_bots );
+		}
+	}
+}
+
+void G_Kafka_RunFrame( void ) {
+#ifndef Q3_VM
+	int i;
+
+	if ( !s_cfg.enabled || !s_cfg.spawn_enabled ) {
+		return;
+	}
+
+	/* 1. Drop Kafka-spawned bots that were killed (after short death-anim grace period) */
+	for ( i = 0; i < MAX_CLIENTS; i++ ) {
+		if ( s_spawnedBotActive[i] && s_spawnedBotKickTime[i] > 0 && level.time >= s_spawnedBotKickTime[i] ) {
+			s_spawnedBotKickTime[i] = 0;
+			trap_DropClient( i, "Eliminated" );
+		}
+	}
+
+	if ( !s_kafkaConsumer || level.intermissiontime ) {
+		return;
+	}
+
+	/* Wait briefly after map load so botlib & map entities are fully ready */
+	if ( level.time - level.startTime < 500 ) {
+		return;
+	}
+
+	/* 2. Enforce max_bots cap: pause Kafka reads whenever active >= max_bots */
+	if ( s_activeSpawnedBots >= s_cfg.spawn_max_bots ) {
+		kafka_consumer_set_can_fetch( s_kafkaConsumer, 0 );
+		return;
+	}
+
+	kafka_consumer_set_can_fetch( s_kafkaConsumer, 1 );
+
+	/* 3. Poll at most 1 spawn message per frame while below the cap */
+	{
+		char rawMsg[2048];
+		int64_t offset = 0;
+		if ( kafka_consumer_poll( s_kafkaConsumer, rawMsg, sizeof(rawMsg), &offset ) ) {
+			char botName[KAFKA_SPAWN_MAX_NAME + 1];
+			char botType[64];
+			char team[32];
+			char resolvedType[64] = {0};
+			float skill = s_cfg.spawn_default_skill;
+
+			if ( Kafka_ParseSpawnMessage( rawMsg, botName, sizeof(botName), botType, sizeof(botType), &skill, team, sizeof(team) ) ) {
+				int clientNum = G_KafkaAddBot( botType, skill, team, botName, resolvedType, sizeof(resolvedType) );
+				if ( clientNum >= 0 && clientNum < MAX_CLIENTS ) {
+					s_spawnedBotActive[clientNum] = qtrue;
+					s_spawnedBotKickTime[clientNum] = 0;
+					s_activeSpawnedBots++;
+					s_totalSpawnedBots++;
+					if ( s_activeSpawnedBots >= s_cfg.spawn_max_bots ) {
+						kafka_consumer_set_can_fetch( s_kafkaConsumer, 0 );
+					}
+					if ( s_cfg.debug ) {
+						G_Printf( "[KafkaMod][%s] Spawned bot '%s' (type=%s%s, slot=%d, offset=%lld, active=%d/%d)\n",
+							s_cfg.spawn_topic, botName, resolvedType,
+							botType[0] ? "" : "/random",
+							clientNum, (long long)offset,
+							s_activeSpawnedBots, s_cfg.spawn_max_bots );
+					}
+				}
+			} else if ( s_cfg.debug ) {
+				G_Printf( "[KafkaMod][%s] Ignored invalid spawn message at offset=%lld\n",
+					s_cfg.spawn_topic, (long long)offset );
+			}
+		}
 	}
 #endif
 }
@@ -628,6 +897,20 @@ void G_Kafka_PrintStatus( void ) {
 			(unsigned long long)st.dropped,
 			err[0] ? " last_err=" : "",
 			err[0] ? err : "" );
+	}
+	if ( s_cfg.spawn_enabled && s_kafkaConsumer ) {
+		kafka_consumer_stats_t cst;
+		char cerr[256] = {0};
+		kafka_consumer_get_stats( s_kafkaConsumer, &cst );
+		kafka_consumer_last_error( s_kafkaConsumer, cerr, sizeof(cerr) );
+		G_Printf( "[KafkaMod] spawn=ON topic=%s active=%d/%d totalSpawned=%d fetched=%llu nextOffset=%lld paused=%d errors=%llu%s%s\n",
+			s_cfg.spawn_topic, s_activeSpawnedBots, s_cfg.spawn_max_bots, s_totalSpawnedBots,
+			(unsigned long long)cst.fetched, (long long)cst.next_offset, cst.paused,
+			(unsigned long long)cst.errors,
+			cerr[0] ? " last_err=" : "",
+			cerr[0] ? cerr : "" );
+	} else {
+		G_Printf( "[KafkaMod] spawn=OFF\n" );
 	}
 #else
 	G_Printf( "[KafkaMod] QVM mode: deaths=%d pickups=%d logFile=%s\n", s_deathSeq, s_pickupSeq, s_cfg.log_file );
@@ -677,7 +960,16 @@ void G_Kafka_RecordDeath(
 	float killerPos[3] = {0, 0, 0};
 	char distanceField[64];
 
-	if ( !s_cfg.enabled || !s_cfg.deaths_enabled || !self || !self->client ) {
+	if ( !s_cfg.enabled || !self || !self->client ) {
+		return;
+	}
+
+	/* If this victim was spawned by the Kafka spawn extension, schedule removal so a slot opens */
+	if ( s_cfg.spawn_enabled && self->s.number >= 0 && self->s.number < MAX_CLIENTS && s_spawnedBotActive[self->s.number] ) {
+		s_spawnedBotKickTime[self->s.number] = level.time + 700;
+	}
+
+	if ( !s_cfg.deaths_enabled ) {
 		return;
 	}
 

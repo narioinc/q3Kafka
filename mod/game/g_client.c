@@ -21,6 +21,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 */
 //
 #include "g_local.h"
+#include "g_kafka.h"
 
 // g_client.c -- client functions that don't happen every frame
 
@@ -1281,6 +1282,7 @@ void ClientDisconnect( int clientNum ) {
 	// cleanup if we are kicking a bot that
 	// hasn't spawned yet
 	G_RemoveQueuedBotBegin( clientNum );
+	G_Kafka_OnClientDisconnect( clientNum );
 
 	ent = g_entities + clientNum;
 	if ( !ent->client ) {

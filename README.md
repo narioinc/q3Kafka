@@ -11,6 +11,7 @@ Quake III Arena's built-in `games.log` only writes minimal text lines and requir
 - **Deaths stream** (default topic: `quake3-deaths`): Captures every death event — human player kills, human player deaths, suicides, bot-on-bot kills, and world/environmental deaths (lava, falling, void, crush, telefrag). Includes killer & victim identities, bot skill, weapon/means-of-death, splash vs. direct hit, damage dealt, gib status, airborne (airshot) flag, 3D positions & velocity, Euclidean kill distance, remaining killer health/armor, scores, awards, active powerups, map metadata, and match timestamps.
 - **Item Pickups stream** (default topic: `quake3-pickups`): Captures every weapon, ammo, health, armor, powerup, holdable item, and CTF flag pickup by players and bots. Includes before/after health, armor, and ammo values, item category/classname/quantity, dropped vs. map-spawned flag, respawn timer, 3D coordinates, and player state.
 - **Per-Message-Type Topic Routing**: Any individual death type (`player_kill`, `player_death`, `player_suicide`, `bot_kill`, `bot_suicide`, `bot_world_death`) or pickup category (`weapon`, `ammo`, `health`, `armor`, `powerup`, `holdable`, `team_flag`) can be routed to its own Kafka topic via an external config file, automatically falling back to the default topic when omitted.
+- **Dynamic Bot Spawning from Kafka (`spawn` topic, optional)**: Optionally consumes a configurable Kafka topic (default: `spawn`) where each message supplies a up-to-16-character bot name and an optional Quake 3 bot type (random bot type if omitted). Enforces a maximum of **8 concurrently active Kafka-spawned bots** — pausing Kafka reads at 8 and only reading/spawning the next queued message when a spawned bot is killed and the count falls below 8.
 
 ### How It Works Under the Hood
 
@@ -161,6 +162,49 @@ topic.pickups = quake3-pickups
 # topic.pickups.powerup =
 # topic.pickups.holdable =
 # topic.pickups.team_flag =
+
+# Dynamic Bot Spawning from Kafka (optional, disabled by default)
+spawn.enabled = 0                    # 0 = disabled, 1 = enabled
+spawn.topic = spawn                  # Kafka topic to consume spawn messages from
+spawn.max_bots = 8                   # Max concurrently active spawned bots (1..8)
+spawn.default_skill = 2              # Default bot skill (1..5) if omitted in message
+spawn.offset.reset = earliest        # earliest or latest
+```
+
+### Dynamic Bot Spawning (`spawn` Topic)
+
+Enable in `kafkaq3/kafka.conf` with `spawn.enabled = 1` (or `+set g_kafkaSpawnEnabled 1`). Ensure `sv_maxclients` is large enough for the human player plus up to 8 bots (e.g. `+set sv_maxclients 16`, which `scripts/run_quake3_kafka.sh` sets automatically).
+
+**Supported message formats on the `spawn` topic:**
+
+- **JSON** (optional `bot_type`, `skill`, `team`):
+  ```json
+  {"name": "CyberSarge99", "bot_type": "sarge"}
+  {"name": "GhostRider"}
+  {"name": "ApexRail", "bot_type": "xaero", "skill": 4, "team": "red"}
+  ```
+- **Plain text** (`<name>` or `<name> <bot_type>` / `<name>,<bot_type>` / `<name>:<bot_type>`):
+  ```text
+  CyberSarge99 sarge
+  GhostRider
+  ```
+
+**Behavior:**
+- Bot names are sanitized and capped at **16 characters**.
+- If `bot_type` is omitted (or unrecognized), a random Quake III Arena bot character (e.g. `Sarge`, `Visor`, `Daemia`, `Klesk`, `Anarki`, `Xaero`, etc.) is chosen automatically.
+- At most **`spawn.max_bots`** (default & hard cap: **8**) Kafka-spawned bots can be active at once. Once 8 are active, the consumer pauses and waits; when any Kafka-spawned bot is killed, its death event is still published to `quake3-deaths`, the bot is removed from the match, and the consumer resumes to read and spawn the next queued message.
+
+**Example — queueing bots into the `spawn` topic:**
+```bash
+docker exec quake3-kafka /opt/kafka/bin/kafka-topics.sh \
+  --bootstrap-server localhost:9092 --create --if-not-exists --topic spawn --partitions 1 --replication-factor 1
+
+docker exec -i quake3-kafka /opt/kafka/bin/kafka-console-producer.sh \
+  --bootstrap-server localhost:9092 --topic spawn <<'EOF'
+{"name":"AlphaBot01","bot_type":"sarge"}
+{"name":"BravoBot02"}
+DeltaBot04 ranger
+EOF
 ```
 
 ### SSL / TLS Examples

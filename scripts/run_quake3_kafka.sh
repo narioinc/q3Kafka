@@ -23,6 +23,7 @@ Q3_ARGS=(
     +set fs_game kafkaq3
     +set sv_pure 0
     +set vm_game 0
+    +set sv_maxclients 16
     +set r_fullscreen 0
     +set r_mode 4
     +set g_kafkaConfigFile "$KAFKA_CONFIG"

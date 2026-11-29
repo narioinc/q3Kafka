@@ -176,6 +176,25 @@ static uint32_t get_be32(const uint8_t *p) {
            ((uint32_t)p[3]);
 }
 
+static uint64_t get_be64(const uint8_t *p) {
+    return ((uint64_t)get_be32(p) << 32) | (uint64_t)get_be32(p + 4);
+}
+
+static int get_varint(const uint8_t *buf, size_t len, size_t *pos, int64_t *out) {
+    uint64_t u = 0;
+    int shift = 0;
+    while (*pos < len && shift < 64) {
+        uint8_t b = buf[(*pos)++];
+        u |= (uint64_t)(b & 0x7Fu) << shift;
+        if ((b & 0x80u) == 0) {
+            *out = (int64_t)((u >> 1) ^ (uint64_t)(-(int64_t)(u & 1u)));
+            return 0;
+        }
+        shift += 7;
+    }
+    return -1;
+}
+
 static size_t put_varint(uint8_t *p, int64_t val) {
     uint64_t u = ((uint64_t)val << 1) ^ (uint64_t)(val >> 63);
     size_t n = 0;
@@ -1028,4 +1047,594 @@ int kafka_produce_sync(const kafka_config_t *cfg, const char *topic,
     rc = send_and_parse_produce(&conn, frame, frame_len, 1, err_buf, err_buf_size);
     kconn_close(&conn);
     return rc;
+}
+
+/* ============================================================================
+ * Async single-partition Kafka Consumer (ListOffsets v1 + Fetch v4)
+ * ============================================================================ */
+
+#define KAFKA_CONSUMER_MAX_VAL  2048
+#define KAFKA_FETCH_RESP_MAX    (128 * 1024)
+
+struct kafka_consumer_s {
+    char host[256];
+    int  port;
+    char topic[KAFKA_MAX_TOPIC_LEN];
+    char client_id[64];
+    int  use_ssl;
+    char ssl_ca_file[512];
+    char ssl_cert_file[512];
+    char ssl_key_file[512];
+    char ssl_key_password[128];
+    int  ssl_insecure;
+    int  timeout_ms;
+    int  start_from_earliest;
+
+    kconn_t conn;
+    int32_t correlation_id;
+    int     offset_initialized;
+    int64_t next_offset;
+
+    int     can_fetch;
+    int     stopping;
+
+    /* 1-slot handoff buffer so we never read ahead past the caller's cap */
+    int     has_msg;
+    char    msg_val[KAFKA_CONSUMER_MAX_VAL];
+    int64_t msg_offset;
+
+    kafka_consumer_stats_t stats;
+    char last_error[256];
+
+#ifdef _WIN32
+    CRITICAL_SECTION lock;
+    HANDLE           event_wake;
+    HANDLE           thread;
+    int              wsa_inited;
+#else
+    pthread_mutex_t lock;
+    pthread_cond_t  cond_wake;
+    pthread_t       thread;
+#endif
+};
+
+static void ksleep_ms(int ms) {
+#ifdef _WIN32
+    Sleep((DWORD)ms);
+#else
+    usleep((useconds_t)(ms * 1000));
+#endif
+}
+
+static int consumer_list_offset(kafka_consumer_t *c, char *err_buf, size_t err_sz) {
+    uint8_t req[512];
+    uint8_t hdr[4];
+    uint8_t resp[1024];
+    size_t pos = 4;
+    size_t cid_len = strlen(c->client_id);
+    size_t topic_len = strlen(c->topic);
+    uint32_t resp_len;
+    int32_t corr_id;
+    uint32_t t_cnt, p_cnt;
+    uint16_t rt_len;
+    int16_t err_code;
+    int64_t offset;
+
+    c->correlation_id++;
+    put_be16(req + pos, 2); pos += 2;                      /* api_key = 2 (ListOffsets) */
+    put_be16(req + pos, 1); pos += 2;                      /* api_version = 1 */
+    put_be32(req + pos, (uint32_t)c->correlation_id); pos += 4;
+    put_be16(req + pos, (uint16_t)cid_len); pos += 2;
+    memcpy(req + pos, c->client_id, cid_len); pos += cid_len;
+
+    put_be32(req + pos, (uint32_t)-1); pos += 4;           /* replica_id = -1 */
+    put_be32(req + pos, 1); pos += 4;                      /* topics len = 1 */
+    put_be16(req + pos, (uint16_t)topic_len); pos += 2;
+    memcpy(req + pos, c->topic, topic_len); pos += topic_len;
+    put_be32(req + pos, 1); pos += 4;                      /* partitions len = 1 */
+    put_be32(req + pos, 0); pos += 4;                      /* partition = 0 */
+    put_be64(req + pos, (uint64_t)(c->start_from_earliest ? (int64_t)-2 : (int64_t)-1)); pos += 8;
+    put_be32(req, (uint32_t)(pos - 4));
+
+    if (kconn_send_all(&c->conn, req, pos) != 0) {
+        snprintf(err_buf, err_sz, "ListOffsets send failed");
+        return -1;
+    }
+    if (kconn_recv_all(&c->conn, hdr, 4) != 0) {
+        snprintf(err_buf, err_sz, "ListOffsets recv hdr failed");
+        return -1;
+    }
+    resp_len = get_be32(hdr);
+    if (resp_len < 16 || resp_len > sizeof(resp)) {
+        snprintf(err_buf, err_sz, "Invalid ListOffsetsResponse size: %u", resp_len);
+        return -1;
+    }
+    if (kconn_recv_all(&c->conn, resp, resp_len) != 0) {
+        snprintf(err_buf, err_sz, "ListOffsets recv body failed");
+        return -1;
+    }
+
+    pos = 0;
+    corr_id = (int32_t)get_be32(resp + pos); pos += 4;
+    if (corr_id != c->correlation_id) {
+        snprintf(err_buf, err_sz, "ListOffsets corr_id mismatch");
+        return -1;
+    }
+    t_cnt = get_be32(resp + pos); pos += 4;
+    if (t_cnt < 1 || pos + 2 > resp_len) {
+        snprintf(err_buf, err_sz, "ListOffsets empty topics");
+        return -1;
+    }
+    rt_len = get_be16(resp + pos); pos += 2;
+    if (pos + rt_len + 4 > resp_len) {
+        snprintf(err_buf, err_sz, "ListOffsets truncated topic");
+        return -1;
+    }
+    pos += rt_len;
+    p_cnt = get_be32(resp + pos); pos += 4;
+    if (p_cnt < 1 || pos + 22 > resp_len) {
+        snprintf(err_buf, err_sz, "ListOffsets truncated partition");
+        return -1;
+    }
+    pos += 4; /* partition */
+    err_code = (int16_t)get_be16(resp + pos); pos += 2;
+    if (err_code != 0) {
+        snprintf(err_buf, err_sz, "ListOffsets broker error_code=%d", (int)err_code);
+        return -1;
+    }
+    pos += 8; /* timestamp */
+    offset = (int64_t)get_be64(resp + pos);
+    if (offset < 0) offset = 0;
+    c->next_offset = offset;
+    c->offset_initialized = 1;
+    return 0;
+}
+
+/* Parse RecordBatch v2 stream and extract the FIRST record with offset >= min_offset.
+ * Returns 1 if a record was found, 0 if none, -1 on parse error. */
+static int parse_record_batch_first(
+    const uint8_t *data, size_t data_len,
+    int64_t min_offset,
+    char *out_val, size_t out_val_sz,
+    int64_t *out_offset)
+{
+    size_t bpos = 0;
+
+    while (bpos + 12 <= data_len) {
+        int64_t base_offset = (int64_t)get_be64(data + bpos);
+        uint32_t batch_len = get_be32(data + bpos + 8);
+        size_t batch_end = bpos + 12 + (size_t)batch_len;
+        uint8_t magic;
+        int32_t rec_count, r;
+        size_t rpos;
+
+        if (batch_len < 49 || batch_end > data_len) {
+            break;
+        }
+        magic = data[bpos + 16];
+        if (magic != 2) {
+            bpos = batch_end;
+            continue;
+        }
+        rec_count = (int32_t)get_be32(data + bpos + 57);
+        rpos = bpos + 61;
+
+        for (r = 0; r < rec_count && rpos < batch_end; r++) {
+            int64_t rec_len = 0, ts_delta = 0, off_delta = 0, key_len = 0, val_len = 0;
+            size_t rec_start, rec_end;
+
+            if (get_varint(data, batch_end, &rpos, &rec_len) != 0 || rec_len < 0) {
+                return -1;
+            }
+            rec_start = rpos;
+            rec_end = rec_start + (size_t)rec_len;
+            if (rec_end > batch_end) {
+                return -1;
+            }
+
+            if (rpos >= rec_end) { rpos = rec_end; continue; }
+            rpos++; /* attributes */
+            if (get_varint(data, rec_end, &rpos, &ts_delta) != 0) { rpos = rec_end; continue; }
+            if (get_varint(data, rec_end, &rpos, &off_delta) != 0) { rpos = rec_end; continue; }
+            if (get_varint(data, rec_end, &rpos, &key_len) != 0) { rpos = rec_end; continue; }
+            if (key_len > 0) {
+                if (rpos + (size_t)key_len > rec_end) { rpos = rec_end; continue; }
+                rpos += (size_t)key_len;
+            }
+            if (get_varint(data, rec_end, &rpos, &val_len) != 0) { rpos = rec_end; continue; }
+
+            if (base_offset + off_delta >= min_offset) {
+                size_t copy_n = 0;
+                if (val_len > 0 && rpos + (size_t)val_len <= rec_end) {
+                    copy_n = (size_t)val_len;
+                    if (copy_n >= out_val_sz) copy_n = out_val_sz - 1;
+                    memcpy(out_val, data + rpos, copy_n);
+                }
+                out_val[copy_n] = '\0';
+                *out_offset = base_offset + off_delta;
+                return 1;
+            }
+            rpos = rec_end;
+        }
+        bpos = batch_end;
+    }
+    return 0;
+}
+
+/* Returns 1 if a record was fetched, 0 if no new records yet, -1 on error */
+static int consumer_fetch_one(kafka_consumer_t *c, char *out_val, size_t out_val_sz, int64_t *out_offset, char *err_buf, size_t err_sz) {
+    uint8_t req[512];
+    uint8_t hdr[4];
+    uint8_t *resp = NULL;
+    size_t pos = 4;
+    size_t cid_len = strlen(c->client_id);
+    size_t topic_len = strlen(c->topic);
+    uint32_t resp_len;
+    int32_t corr_id;
+    uint32_t t_cnt, p_cnt;
+    uint16_t rt_len;
+    int16_t err_code;
+    int32_t aborted_cnt, records_len;
+    int found = 0;
+
+    c->correlation_id++;
+    put_be16(req + pos, 1); pos += 2;                      /* api_key = 1 (Fetch) */
+    put_be16(req + pos, 4); pos += 2;                      /* api_version = 4 */
+    put_be32(req + pos, (uint32_t)c->correlation_id); pos += 4;
+    put_be16(req + pos, (uint16_t)cid_len); pos += 2;
+    memcpy(req + pos, c->client_id, cid_len); pos += cid_len;
+
+    put_be32(req + pos, (uint32_t)-1); pos += 4;           /* replica_id = -1 */
+    put_be32(req + pos, 400); pos += 4;                    /* max_wait_ms = 400 */
+    put_be32(req + pos, 1); pos += 4;                      /* min_bytes = 1 */
+    put_be32(req + pos, 65536); pos += 4;                  /* max_bytes = 64KB */
+    req[pos++] = 0;                                        /* isolation_level = READ_UNCOMMITTED */
+
+    put_be32(req + pos, 1); pos += 4;                      /* topics len = 1 */
+    put_be16(req + pos, (uint16_t)topic_len); pos += 2;
+    memcpy(req + pos, c->topic, topic_len); pos += topic_len;
+    put_be32(req + pos, 1); pos += 4;                      /* partitions len = 1 */
+    put_be32(req + pos, 0); pos += 4;                      /* partition = 0 */
+    put_be64(req + pos, (uint64_t)c->next_offset); pos += 8;
+    put_be32(req + pos, 65536); pos += 4;                  /* partition_max_bytes */
+    put_be32(req, (uint32_t)(pos - 4));
+
+    if (kconn_send_all(&c->conn, req, pos) != 0) {
+        snprintf(err_buf, err_sz, "Fetch send failed");
+        return -1;
+    }
+    if (kconn_recv_all(&c->conn, hdr, 4) != 0) {
+        snprintf(err_buf, err_sz, "Fetch recv hdr failed");
+        return -1;
+    }
+    resp_len = get_be32(hdr);
+    if (resp_len < 12 || resp_len > KAFKA_FETCH_RESP_MAX) {
+        snprintf(err_buf, err_sz, "Invalid FetchResponse size: %u", resp_len);
+        return -1;
+    }
+    resp = (uint8_t *)malloc(resp_len);
+    if (!resp) {
+        snprintf(err_buf, err_sz, "OOM allocating FetchResponse");
+        return -1;
+    }
+    if (kconn_recv_all(&c->conn, resp, resp_len) != 0) {
+        free(resp);
+        snprintf(err_buf, err_sz, "Fetch recv body failed");
+        return -1;
+    }
+
+    pos = 0;
+    corr_id = (int32_t)get_be32(resp + pos); pos += 4;
+    if (corr_id != c->correlation_id) {
+        free(resp);
+        snprintf(err_buf, err_sz, "Fetch corr_id mismatch");
+        return -1;
+    }
+    pos += 4; /* throttle_time_ms */
+    t_cnt = get_be32(resp + pos); pos += 4;
+    if (t_cnt < 1 || pos + 2 > resp_len) { free(resp); return 0; }
+    rt_len = get_be16(resp + pos); pos += 2;
+    if (pos + rt_len + 4 > resp_len) { free(resp); return 0; }
+    pos += rt_len;
+    p_cnt = get_be32(resp + pos); pos += 4;
+    if (p_cnt < 1 || pos + 26 > resp_len) { free(resp); return 0; }
+    pos += 4; /* partition */
+    err_code = (int16_t)get_be16(resp + pos); pos += 2;
+    if (err_code != 0) {
+        free(resp);
+        snprintf(err_buf, err_sz, "Fetch broker error_code=%d", (int)err_code);
+        return -1;
+    }
+    pos += 8; /* high_watermark */
+    pos += 8; /* last_stable_offset */
+    aborted_cnt = (int32_t)get_be32(resp + pos); pos += 4;
+    if (aborted_cnt > 0) {
+        size_t skip = (size_t)aborted_cnt * 16;
+        if (pos + skip > resp_len) { free(resp); return 0; }
+        pos += skip;
+    }
+    if (pos + 4 > resp_len) { free(resp); return 0; }
+    records_len = (int32_t)get_be32(resp + pos); pos += 4;
+    if (records_len > 0 && pos + (size_t)records_len <= resp_len) {
+        found = parse_record_batch_first(resp + pos, (size_t)records_len, c->next_offset, out_val, out_val_sz, out_offset);
+        if (found == 1) {
+            c->next_offset = *out_offset + 1;
+        }
+    }
+
+    free(resp);
+    return found > 0 ? 1 : 0;
+}
+
+#ifdef _WIN32
+static DWORD WINAPI consumer_thread_main(LPVOID arg)
+#else
+static void *consumer_thread_main(void *arg)
+#endif
+{
+    kafka_consumer_t *c = (kafka_consumer_t *)arg;
+
+    for (;;) {
+        int can_fetch, has_msg, stopping;
+        char err[256] = {0};
+        char val[KAFKA_CONSUMER_MAX_VAL];
+        int64_t off = 0;
+        int rc;
+
+#ifdef _WIN32
+        EnterCriticalSection(&c->lock);
+        can_fetch = c->can_fetch;
+        has_msg = c->has_msg;
+        stopping = c->stopping;
+        c->stats.paused = !can_fetch;
+        LeaveCriticalSection(&c->lock);
+
+        if (stopping) break;
+        if (!can_fetch || has_msg) {
+            WaitForSingleObject(c->event_wake, 150);
+            continue;
+        }
+#else
+        pthread_mutex_lock(&c->lock);
+        while (!c->stopping && (!c->can_fetch || c->has_msg)) {
+            c->stats.paused = !c->can_fetch;
+            pthread_cond_wait(&c->cond_wake, &c->lock);
+        }
+        stopping = c->stopping;
+        c->stats.paused = !c->can_fetch;
+        pthread_mutex_unlock(&c->lock);
+
+        if (stopping) break;
+#endif
+
+        if (!kconn_is_open(&c->conn)) {
+            if (kconn_open(&c->conn, c->host, c->port, c->timeout_ms,
+                           c->use_ssl, c->ssl_ca_file, c->ssl_cert_file,
+                           c->ssl_key_file, c->ssl_key_password, c->ssl_insecure,
+                           err, sizeof(err)) != 0) {
+#ifdef _WIN32
+                EnterCriticalSection(&c->lock);
+                c->stats.errors++;
+                copy_str(c->last_error, sizeof(c->last_error), err);
+                LeaveCriticalSection(&c->lock);
+#else
+                pthread_mutex_lock(&c->lock);
+                c->stats.errors++;
+                copy_str(c->last_error, sizeof(c->last_error), err);
+                pthread_mutex_unlock(&c->lock);
+#endif
+                ksleep_ms(1000);
+                continue;
+            }
+        }
+
+        if (!c->offset_initialized) {
+            if (consumer_list_offset(c, err, sizeof(err)) != 0) {
+                kconn_close(&c->conn);
+#ifdef _WIN32
+                EnterCriticalSection(&c->lock);
+                c->stats.errors++;
+                copy_str(c->last_error, sizeof(c->last_error), err);
+                LeaveCriticalSection(&c->lock);
+#else
+                pthread_mutex_lock(&c->lock);
+                c->stats.errors++;
+                copy_str(c->last_error, sizeof(c->last_error), err);
+                pthread_mutex_unlock(&c->lock);
+#endif
+                ksleep_ms(1000);
+                continue;
+            }
+        }
+
+        rc = consumer_fetch_one(c, val, sizeof(val), &off, err, sizeof(err));
+        if (rc == 1) {
+#ifdef _WIN32
+            EnterCriticalSection(&c->lock);
+            copy_str(c->msg_val, sizeof(c->msg_val), val);
+            c->msg_offset = off;
+            c->has_msg = 1;
+            c->stats.fetched++;
+            c->stats.next_offset = c->next_offset;
+            c->last_error[0] = '\0';
+            LeaveCriticalSection(&c->lock);
+#else
+            pthread_mutex_lock(&c->lock);
+            copy_str(c->msg_val, sizeof(c->msg_val), val);
+            c->msg_offset = off;
+            c->has_msg = 1;
+            c->stats.fetched++;
+            c->stats.next_offset = c->next_offset;
+            c->last_error[0] = '\0';
+            pthread_mutex_unlock(&c->lock);
+#endif
+        } else if (rc < 0) {
+            kconn_close(&c->conn);
+#ifdef _WIN32
+            EnterCriticalSection(&c->lock);
+            c->stats.errors++;
+            copy_str(c->last_error, sizeof(c->last_error), err);
+            LeaveCriticalSection(&c->lock);
+#else
+            pthread_mutex_lock(&c->lock);
+            c->stats.errors++;
+            copy_str(c->last_error, sizeof(c->last_error), err);
+            pthread_mutex_unlock(&c->lock);
+#endif
+            ksleep_ms(800);
+        } else {
+            /* No new records yet; short idle before next poll */
+            ksleep_ms(150);
+        }
+    }
+
+    kconn_close(&c->conn);
+#ifdef _WIN32
+    return 0;
+#else
+    return NULL;
+#endif
+}
+
+kafka_consumer_t *kafka_consumer_create(const kafka_config_t *cfg, const char *topic, int start_from_earliest) {
+    kafka_consumer_t *c = (kafka_consumer_t *)calloc(1, sizeof(*c));
+    if (!c) return NULL;
+
+    kconn_init(&c->conn);
+    parse_broker(cfg ? cfg->broker : NULL, c->host, sizeof(c->host), &c->port);
+    copy_str(c->topic, sizeof(c->topic), (topic && topic[0]) ? topic : "spawn");
+    copy_str(c->client_id, sizeof(c->client_id), (cfg && cfg->client_id && cfg->client_id[0]) ? cfg->client_id : "quake3-kafka-consumer");
+    c->use_ssl = (cfg && cfg->use_ssl) ? 1 : 0;
+    copy_str(c->ssl_ca_file, sizeof(c->ssl_ca_file), cfg ? cfg->ssl_ca_file : NULL);
+    copy_str(c->ssl_cert_file, sizeof(c->ssl_cert_file), cfg ? cfg->ssl_cert_file : NULL);
+    copy_str(c->ssl_key_file, sizeof(c->ssl_key_file), cfg ? cfg->ssl_key_file : NULL);
+    copy_str(c->ssl_key_password, sizeof(c->ssl_key_password), cfg ? cfg->ssl_key_password : NULL);
+    c->ssl_insecure = (cfg && cfg->ssl_insecure) ? 1 : 0;
+    c->timeout_ms = (cfg && cfg->timeout_ms > 0) ? cfg->timeout_ms : 5000;
+    c->start_from_earliest = start_from_earliest ? 1 : 0;
+    c->can_fetch = 1;
+
+#ifdef _WIN32
+    {
+        WSADATA wsa;
+        if (WSAStartup(MAKEWORD(2, 2), &wsa) == 0) c->wsa_inited = 1;
+    }
+    InitializeCriticalSection(&c->lock);
+    c->event_wake = CreateEventA(NULL, FALSE, FALSE, NULL);
+    c->thread = CreateThread(NULL, 0, consumer_thread_main, c, 0, NULL);
+    if (!c->thread) {
+        CloseHandle(c->event_wake);
+        DeleteCriticalSection(&c->lock);
+        if (c->wsa_inited) WSACleanup();
+        free(c);
+        return NULL;
+    }
+#else
+    pthread_mutex_init(&c->lock, NULL);
+    pthread_cond_init(&c->cond_wake, NULL);
+    if (pthread_create(&c->thread, NULL, consumer_thread_main, c) != 0) {
+        pthread_cond_destroy(&c->cond_wake);
+        pthread_mutex_destroy(&c->lock);
+        free(c);
+        return NULL;
+    }
+#endif
+    return c;
+}
+
+void kafka_consumer_set_can_fetch(kafka_consumer_t *c, int can_fetch) {
+    if (!c) return;
+#ifdef _WIN32
+    EnterCriticalSection(&c->lock);
+    c->can_fetch = can_fetch ? 1 : 0;
+    c->stats.paused = !c->can_fetch;
+    if (c->can_fetch) SetEvent(c->event_wake);
+    LeaveCriticalSection(&c->lock);
+#else
+    pthread_mutex_lock(&c->lock);
+    c->can_fetch = can_fetch ? 1 : 0;
+    c->stats.paused = !c->can_fetch;
+    if (c->can_fetch) pthread_cond_signal(&c->cond_wake);
+    pthread_mutex_unlock(&c->lock);
+#endif
+}
+
+int kafka_consumer_poll(kafka_consumer_t *c, char *out_val, size_t out_val_sz, int64_t *out_offset) {
+    int got = 0;
+    if (!c || !out_val || out_val_sz == 0) return 0;
+
+#ifdef _WIN32
+    EnterCriticalSection(&c->lock);
+    if (c->has_msg) {
+        copy_str(out_val, out_val_sz, c->msg_val);
+        if (out_offset) *out_offset = c->msg_offset;
+        c->has_msg = 0;
+        got = 1;
+        if (c->can_fetch) SetEvent(c->event_wake);
+    }
+    LeaveCriticalSection(&c->lock);
+#else
+    pthread_mutex_lock(&c->lock);
+    if (c->has_msg) {
+        copy_str(out_val, out_val_sz, c->msg_val);
+        if (out_offset) *out_offset = c->msg_offset;
+        c->has_msg = 0;
+        got = 1;
+        if (c->can_fetch) pthread_cond_signal(&c->cond_wake);
+    }
+    pthread_mutex_unlock(&c->lock);
+#endif
+    return got;
+}
+
+void kafka_consumer_destroy(kafka_consumer_t *c) {
+    if (!c) return;
+#ifdef _WIN32
+    EnterCriticalSection(&c->lock);
+    c->stopping = 1;
+    SetEvent(c->event_wake);
+    LeaveCriticalSection(&c->lock);
+
+    WaitForSingleObject(c->thread, 2500);
+    CloseHandle(c->thread);
+    CloseHandle(c->event_wake);
+    DeleteCriticalSection(&c->lock);
+    if (c->wsa_inited) WSACleanup();
+#else
+    pthread_mutex_lock(&c->lock);
+    c->stopping = 1;
+    pthread_cond_broadcast(&c->cond_wake);
+    pthread_mutex_unlock(&c->lock);
+
+    pthread_join(c->thread, NULL);
+    pthread_cond_destroy(&c->cond_wake);
+    pthread_mutex_destroy(&c->lock);
+#endif
+    free(c);
+}
+
+void kafka_consumer_get_stats(kafka_consumer_t *c, kafka_consumer_stats_t *out) {
+    if (!c || !out) return;
+#ifdef _WIN32
+    EnterCriticalSection(&c->lock);
+    *out = c->stats;
+    LeaveCriticalSection(&c->lock);
+#else
+    pthread_mutex_lock(&c->lock);
+    *out = c->stats;
+    pthread_mutex_unlock(&c->lock);
+#endif
+}
+
+void kafka_consumer_last_error(kafka_consumer_t *c, char *buf, size_t buf_size) {
+    if (!c || !buf || buf_size == 0) return;
+#ifdef _WIN32
+    EnterCriticalSection(&c->lock);
+    copy_str(buf, buf_size, c->last_error);
+    LeaveCriticalSection(&c->lock);
+#else
+    pthread_mutex_lock(&c->lock);
+    copy_str(buf, buf_size, c->last_error);
+    pthread_mutex_unlock(&c->lock);
+#endif
 }

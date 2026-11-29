@@ -51,6 +51,33 @@ int kafka_produce_sync(const kafka_config_t *cfg, const char *topic,
                        const char *key, const char *value, size_t value_len,
                        int64_t timestamp_ms, char *err_buf, size_t err_buf_size);
 
+/* ---------- Async single-partition Kafka Consumer (ListOffsets v1 + Fetch v4) ---------- */
+typedef struct kafka_consumer_s kafka_consumer_t;
+
+typedef struct {
+    uint64_t fetched;
+    uint64_t errors;
+    int64_t  next_offset;
+    int      paused;
+} kafka_consumer_stats_t;
+
+/* Create and start an async Kafka consumer for partition 0 of `topic`.
+ * start_from_earliest: 1 = earliest (-2), 0 = latest (-1). */
+kafka_consumer_t *kafka_consumer_create(const kafka_config_t *cfg, const char *topic, int start_from_earliest);
+
+/* Enable (1) or pause (0) fetching new records from Kafka. */
+void kafka_consumer_set_can_fetch(kafka_consumer_t *c, int can_fetch);
+
+/* Non-blocking pop of next fetched record value. Returns 1 if a record was returned, 0 otherwise. */
+int kafka_consumer_poll(kafka_consumer_t *c, char *out_val, size_t out_val_sz, int64_t *out_offset);
+
+/* Stop and destroy the consumer. */
+void kafka_consumer_destroy(kafka_consumer_t *c);
+
+/* Snapshot consumer statistics and last error. */
+void kafka_consumer_get_stats(kafka_consumer_t *c, kafka_consumer_stats_t *out);
+void kafka_consumer_last_error(kafka_consumer_t *c, char *buf, size_t buf_size);
+
 #ifdef __cplusplus
 }
 #endif

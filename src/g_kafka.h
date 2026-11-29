@@ -2,18 +2,27 @@
 #define G_KAFKA_H
 
 /*
- * Quake III Arena Kafka Telemetry Mod
+ * Quake III Arena Kafka Telemetry & Bot Spawn Mod
  *
  * Publishes structured JSON events to configurable Apache Kafka topics over
- * PLAINTEXT or SSL/TLS:
- *   - Deaths topic  (g_kafkaDeathTopic,  default "quake3-deaths")
- *   - Pickups topic (g_kafkaPickupTopic, default "quake3-pickups")
+ * PLAINTEXT or SSL/TLS (deaths + item pickups), and optionally consumes a
+ * "spawn" topic to dynamically spawn named bots up to a configurable cap (max 8).
  */
 
 void G_Kafka_Init( void );
 void G_Kafka_Shutdown( void );
 void G_Kafka_Reconnect( void );
+void G_Kafka_RunFrame( void );
+void G_Kafka_OnClientDisconnect( int clientNum );
 void G_Kafka_PrintStatus( void );
+
+int G_KafkaAddBot(
+	const char *botType,
+	float skill,
+	const char *team,
+	const char *altname,
+	char *resolvedTypeOut,
+	int resolvedTypeOutSize );
 
 void G_Kafka_RecordDeath(
 	gentity_t *self,

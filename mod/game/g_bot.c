@@ -698,6 +698,139 @@ static void G_AddBot( const char *name, float skill, const char *team, int delay
 	AddBotToSpawnQueue( clientNum, delay );
 }
 
+/*
+===============
+G_KafkaAddBot
+
+Spawns a bot by requested botType (or random Q3 bot if empty/unknown) with
+custom display altname, returning allocated clientNum or -1 on failure.
+===============
+*/
+int G_KafkaAddBot( const char *botType, float skill, const char *team, const char *altname, char *resolvedTypeOut, int resolvedTypeOutSize ) {
+	int				clientNum;
+	char			*botinfo = NULL;
+	gentity_t		*bot;
+	char			*key;
+	char			*s;
+	char			*botname;
+	char			*model;
+	char			*headmodel;
+	char			userinfo[MAX_INFO_STRING];
+	const char		*chosenName = NULL;
+
+	if ( !trap_Cvar_VariableIntegerValue( "bot_enable" ) ) {
+		return -1;
+	}
+
+	if ( botType && botType[0] ) {
+		botinfo = G_GetBotInfoByName( botType );
+		if ( botinfo ) {
+			chosenName = botType;
+		}
+	}
+
+	if ( !botinfo ) {
+		int numBots = g_numBots;
+		if ( numBots <= 0 ) {
+			G_Printf( S_COLOR_RED "[KafkaMod] Error: No bots registered in arena\n" );
+			return -1;
+		}
+		botinfo = G_GetBotInfoByNumber( rand() % numBots );
+		if ( !botinfo ) {
+			return -1;
+		}
+		chosenName = Info_ValueForKey( botinfo, "name" );
+	}
+
+	if ( resolvedTypeOut && resolvedTypeOutSize > 0 ) {
+		Q_strncpyz( resolvedTypeOut, chosenName ? chosenName : "unknown", resolvedTypeOutSize );
+	}
+
+	if ( skill < 1.0f ) skill = 2.0f;
+	if ( skill > 5.0f ) skill = 5.0f;
+
+	userinfo[0] = '\0';
+
+	botname = Info_ValueForKey( botinfo, "funname" );
+	if ( !botname[0] ) {
+		botname = Info_ValueForKey( botinfo, "name" );
+	}
+	if ( altname && altname[0] ) {
+		botname = (char *)altname;
+	}
+	Info_SetValueForKey( userinfo, "name", botname );
+	Info_SetValueForKey( userinfo, "rate", "25000" );
+	Info_SetValueForKey( userinfo, "snaps", "20" );
+	Info_SetValueForKey( userinfo, "skill", va("%1.2f", skill) );
+
+	if ( skill >= 1 && skill < 2 ) {
+		Info_SetValueForKey( userinfo, "handicap", "50" );
+	} else if ( skill >= 2 && skill < 3 ) {
+		Info_SetValueForKey( userinfo, "handicap", "70" );
+	} else if ( skill >= 3 && skill < 4 ) {
+		Info_SetValueForKey( userinfo, "handicap", "90" );
+	}
+
+	key = "model";
+	model = Info_ValueForKey( botinfo, key );
+	if ( !*model ) model = "visor/default";
+	Info_SetValueForKey( userinfo, key, model );
+	Info_SetValueForKey( userinfo, "team_model", model );
+
+	key = "headmodel";
+	headmodel = Info_ValueForKey( botinfo, key );
+	if ( !*headmodel ) headmodel = model;
+	Info_SetValueForKey( userinfo, key, headmodel );
+	Info_SetValueForKey( userinfo, "team_headmodel", headmodel );
+
+	s = Info_ValueForKey( botinfo, "gender" );
+	if ( !*s ) s = "male";
+	Info_SetValueForKey( userinfo, "sex", s );
+
+	s = Info_ValueForKey( botinfo, "color1" );
+	if ( !*s ) s = "4";
+	Info_SetValueForKey( userinfo, "color1", s );
+
+	s = Info_ValueForKey( botinfo, "color2" );
+	if ( !*s ) s = "5";
+	Info_SetValueForKey( userinfo, "color2", s );
+
+	s = Info_ValueForKey( botinfo, "aifile" );
+	if ( !*s ) {
+		return -1;
+	}
+
+	clientNum = trap_BotAllocateClient();
+	if ( clientNum == -1 ) {
+		G_Printf( S_COLOR_YELLOW "[KafkaMod] Cannot spawn bot '%s': all sv_maxclients slots are in use.\n", botname );
+		return -1;
+	}
+
+	if ( !team || !*team ) {
+		if ( g_gametype.integer >= GT_TEAM ) {
+			team = ( PickTeam( clientNum ) == TEAM_RED ) ? "red" : "blue";
+		} else {
+			team = "red";
+		}
+	}
+	Info_SetValueForKey( userinfo, "characterfile", Info_ValueForKey( botinfo, "aifile" ) );
+	Info_SetValueForKey( userinfo, "skill", va( "%5.2f", skill ) );
+	Info_SetValueForKey( userinfo, "team", team );
+
+	bot = &g_entities[ clientNum ];
+	bot->r.svFlags |= SVF_BOT;
+	bot->inuse = qtrue;
+
+	trap_SetUserinfo( clientNum, userinfo );
+
+	if ( ClientConnect( clientNum, qtrue, qtrue ) ) {
+		return -1;
+	}
+
+	ClientBegin( clientNum );
+	return clientNum;
+}
+
 
 /*
 ===============

@@ -100,6 +100,11 @@ vmCvar_t	g_kafkaPickupsEnabled;
 vmCvar_t	g_kafkaPlayerOnly;
 vmCvar_t	g_kafkaLogFile;
 vmCvar_t	g_kafkaDebug;
+vmCvar_t	g_kafkaSpawnEnabled;
+vmCvar_t	g_kafkaSpawnTopic;
+vmCvar_t	g_kafkaSpawnMaxBots;
+vmCvar_t	g_kafkaSpawnDefaultSkill;
+vmCvar_t	g_kafkaSpawnOffsetReset;
 #ifdef MISSIONPACK
 vmCvar_t	g_obeliskHealth;
 vmCvar_t	g_obeliskRegenPeriod;
@@ -216,7 +221,12 @@ static cvarTable_t		gameCvarTable[] = {
 	{ &g_kafkaPickupsEnabled, "g_kafkaPickupsEnabled", "1", CVAR_ARCHIVE, 0, qfalse },
 	{ &g_kafkaPlayerOnly, "g_kafkaPlayerOnly", "0", CVAR_ARCHIVE, 0, qfalse },
 	{ &g_kafkaLogFile, "g_kafkaLogFile", "kafka_events.jsonl", CVAR_ARCHIVE, 0, qfalse },
-	{ &g_kafkaDebug, "g_kafkaDebug", "1", CVAR_ARCHIVE, 0, qfalse }
+	{ &g_kafkaDebug, "g_kafkaDebug", "1", CVAR_ARCHIVE, 0, qfalse },
+	{ &g_kafkaSpawnEnabled, "g_kafkaSpawnEnabled", "0", CVAR_ARCHIVE, 0, qfalse },
+	{ &g_kafkaSpawnTopic, "g_kafkaSpawnTopic", "spawn", CVAR_ARCHIVE, 0, qfalse },
+	{ &g_kafkaSpawnMaxBots, "g_kafkaSpawnMaxBots", "8", CVAR_ARCHIVE, 0, qfalse },
+	{ &g_kafkaSpawnDefaultSkill, "g_kafkaSpawnDefaultSkill", "2", CVAR_ARCHIVE, 0, qfalse },
+	{ &g_kafkaSpawnOffsetReset, "g_kafkaSpawnOffsetReset", "earliest", CVAR_ARCHIVE, 0, qfalse }
 
 };
 
@@ -1864,6 +1874,9 @@ end = trap_Milliseconds();
 
 	// for tracking changes
 	CheckCvars();
+
+	// process Kafka bot spawn consumer & eliminated bot cleanup
+	G_Kafka_RunFrame();
 
 	if (g_listEntity.integer) {
 		for (i = 0; i < MAX_GENTITIES; i++) {
