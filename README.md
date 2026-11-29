@@ -190,11 +190,26 @@ Enable in `kafkaq3/kafka.conf` with `spawn.enabled = 1` (or `+set g_kafkaSpawnEn
   GhostRider
   ```
 
+**Configuration parameters:**
+
+| `kafka.conf` Key | Matching CVar | Default | Description |
+|---|---|---|---|
+| `spawn.enabled` | `g_kafkaSpawnEnabled` | `0` | Enable (`1`) or disable (`0`) consuming the spawn topic |
+| `spawn.topic` | `g_kafkaSpawnTopic` | `spawn` | Kafka topic to read bot spawn requests from |
+| `spawn.max_bots` | `g_kafkaSpawnMaxBots` | `8` | Max concurrently active Kafka-spawned bots (`1..8`) |
+| `spawn.default_skill` | `g_kafkaSpawnDefaultSkill` | `2` | Default bot skill (`1..5`) when omitted in message |
+| `spawn.offset.reset` | `g_kafkaSpawnOffsetReset` | `earliest` | Starting offset on map load (`earliest` or `latest`) |
+| `spawn.max_age_seconds` | `g_kafkaSpawnMaxAgeSeconds` | `1800` | Max message age in seconds (`1800` = 30 min); older messages are skipped (`0` = disable filtering) |
+
 **Behavior:**
 - Bot names are sanitized and capped at **16 characters**.
 - If `bot_type` is omitted (or unrecognized), a random Quake III Arena bot character (e.g. `Sarge`, `Visor`, `Daemia`, `Klesk`, `Anarki`, `Xaero`, etc.) is chosen automatically.
 - At most **`spawn.max_bots`** (default & hard cap: **8**) Kafka-spawned bots can be active at once. Once 8 are active, the consumer pauses and waits; when any Kafka-spawned bot is killed, its death event is still published to `quake3-deaths`, the bot is removed from the match, and the consumer resumes to read and spawn the next queued message.
-- **Message age filtering (`spawn.max_age_seconds`)**: Defaults to **`1800` seconds (30 minutes)**. Any spawn message whose Kafka record timestamp is older than `spawn.max_age_seconds` relative to current UTC time is automatically skipped (and the consumer keeps advancing until it finds a message within the configured age window). Set `spawn.max_age_seconds = 0` to disable age filtering.
+- **Message age filtering (`spawn.max_age_seconds`)**:
+  - Defaults to **`1800` seconds (30 minutes)**.
+  - Each message's Kafka record timestamp (`CreateTime`) is compared against the current UTC wall-clock time when the mod picks it up.
+  - **Example**: If `spawn.max_age_seconds = 600` (10 minutes) and a message was produced at `10:00 AM` but not picked up until `10:15 AM` (age = 900s > 600s), the mod ignores it, increments `skippedExpired` (visible in `kafka_status`), and continues reading newer messages until it reaches one within the 10-minute window.
+  - Set `spawn.max_age_seconds = 0` to accept messages regardless of age.
 
 **Example — queueing bots into the `spawn` topic:**
 ```bash
