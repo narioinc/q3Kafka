@@ -105,6 +105,7 @@ vmCvar_t	g_kafkaSpawnTopic;
 vmCvar_t	g_kafkaSpawnMaxBots;
 vmCvar_t	g_kafkaSpawnDefaultSkill;
 vmCvar_t	g_kafkaSpawnOffsetReset;
+vmCvar_t	g_kafkaSpawnMaxAgeSeconds;
 #ifdef MISSIONPACK
 vmCvar_t	g_obeliskHealth;
 vmCvar_t	g_obeliskRegenPeriod;
@@ -226,7 +227,8 @@ static cvarTable_t		gameCvarTable[] = {
 	{ &g_kafkaSpawnTopic, "g_kafkaSpawnTopic", "spawn", CVAR_ARCHIVE, 0, qfalse },
 	{ &g_kafkaSpawnMaxBots, "g_kafkaSpawnMaxBots", "8", CVAR_ARCHIVE, 0, qfalse },
 	{ &g_kafkaSpawnDefaultSkill, "g_kafkaSpawnDefaultSkill", "2", CVAR_ARCHIVE, 0, qfalse },
-	{ &g_kafkaSpawnOffsetReset, "g_kafkaSpawnOffsetReset", "earliest", CVAR_ARCHIVE, 0, qfalse }
+	{ &g_kafkaSpawnOffsetReset, "g_kafkaSpawnOffsetReset", "earliest", CVAR_ARCHIVE, 0, qfalse },
+	{ &g_kafkaSpawnMaxAgeSeconds, "g_kafkaSpawnMaxAgeSeconds", "1800", CVAR_ARCHIVE, 0, qfalse }
 
 };
 

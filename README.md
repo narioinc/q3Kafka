@@ -169,6 +169,7 @@ spawn.topic = spawn                  # Kafka topic to consume spawn messages fro
 spawn.max_bots = 8                   # Max concurrently active spawned bots (1..8)
 spawn.default_skill = 2              # Default bot skill (1..5) if omitted in message
 spawn.offset.reset = earliest        # earliest or latest
+spawn.max_age_seconds = 1800         # Skip messages older than N seconds (default 1800 = 30 min; 0 = disabled)
 ```
 
 ### Dynamic Bot Spawning (`spawn` Topic)
@@ -193,6 +194,7 @@ Enable in `kafkaq3/kafka.conf` with `spawn.enabled = 1` (or `+set g_kafkaSpawnEn
 - Bot names are sanitized and capped at **16 characters**.
 - If `bot_type` is omitted (or unrecognized), a random Quake III Arena bot character (e.g. `Sarge`, `Visor`, `Daemia`, `Klesk`, `Anarki`, `Xaero`, etc.) is chosen automatically.
 - At most **`spawn.max_bots`** (default & hard cap: **8**) Kafka-spawned bots can be active at once. Once 8 are active, the consumer pauses and waits; when any Kafka-spawned bot is killed, its death event is still published to `quake3-deaths`, the bot is removed from the match, and the consumer resumes to read and spawn the next queued message.
+- **Message age filtering (`spawn.max_age_seconds`)**: Defaults to **`1800` seconds (30 minutes)**. Any spawn message whose Kafka record timestamp is older than `spawn.max_age_seconds` relative to current UTC time is automatically skipped (and the consumer keeps advancing until it finds a message within the configured age window). Set `spawn.max_age_seconds = 0` to disable age filtering.
 
 **Example — queueing bots into the `spawn` topic:**
 ```bash

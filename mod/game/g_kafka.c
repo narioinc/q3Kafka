@@ -49,6 +49,7 @@ extern vmCvar_t g_kafkaSpawnTopic;
 extern vmCvar_t g_kafkaSpawnMaxBots;
 extern vmCvar_t g_kafkaSpawnDefaultSkill;
 extern vmCvar_t g_kafkaSpawnOffsetReset;
+extern vmCvar_t g_kafkaSpawnMaxAgeSeconds;
 
 typedef struct {
 	int  enabled;
@@ -95,12 +96,14 @@ typedef struct {
 	int   spawn_max_bots;
 	float spawn_default_skill;
 	int   spawn_from_earliest;
+	int   spawn_max_age_seconds;
 
 	char loaded_config_path[512];
 } g_kafka_runtime_cfg_t;
 
 #define KAFKA_SPAWN_MAX_NAME 16
 #define KAFKA_SPAWN_HARD_CAP 8
+#define KAFKA_SPAWN_DEFAULT_MAX_AGE_SEC 1800
 
 static g_kafka_runtime_cfg_t s_cfg;
 #ifndef Q3_VM
@@ -111,6 +114,7 @@ static qboolean s_spawnedBotActive[MAX_CLIENTS];
 static int      s_spawnedBotKickTime[MAX_CLIENTS];
 static int      s_activeSpawnedBots = 0;
 static int      s_totalSpawnedBots = 0;
+static int      s_skippedExpiredSpawns = 0;
 static int s_deathSeq = 0;
 static int s_pickupSeq = 0;
 static char s_matchId[64] = {0};
@@ -207,6 +211,8 @@ static void Kafka_ApplyConfigKV( const char *key, const char *val ) {
 		s_cfg.spawn_default_skill = (float)atof( val );
 	} else if ( Q_stricmp( key, "spawn.offset.reset" ) == 0 ) {
 		s_cfg.spawn_from_earliest = ( Q_stricmp( val, "latest" ) == 0 ) ? 0 : 1;
+	} else if ( Q_stricmp( key, "spawn.max_age_seconds" ) == 0 ) {
+		s_cfg.spawn_max_age_seconds = atoi( val );
 	}
 }
 
@@ -269,6 +275,7 @@ static void Kafka_LoadConfig( void ) {
 	s_cfg.spawn_max_bots = g_kafkaSpawnMaxBots.integer > 0 ? g_kafkaSpawnMaxBots.integer : KAFKA_SPAWN_HARD_CAP;
 	s_cfg.spawn_default_skill = g_kafkaSpawnDefaultSkill.value > 0 ? g_kafkaSpawnDefaultSkill.value : 2.0f;
 	s_cfg.spawn_from_earliest = ( Q_stricmp( g_kafkaSpawnOffsetReset.string, "latest" ) == 0 ) ? 0 : 1;
+	s_cfg.spawn_max_age_seconds = g_kafkaSpawnMaxAgeSeconds.string[0] ? g_kafkaSpawnMaxAgeSeconds.integer : KAFKA_SPAWN_DEFAULT_MAX_AGE_SEC;
 
 	/* 2. Load external config file if present */
 #ifndef Q3_VM
@@ -602,8 +609,8 @@ static void Kafka_StartProducer( void ) {
 		s_kafkaConsumer = kafka_consumer_create( &cfg, s_cfg.spawn_topic, s_cfg.spawn_from_earliest );
 		if ( s_kafkaConsumer ) {
 			kafka_consumer_set_can_fetch( s_kafkaConsumer, s_activeSpawnedBots < s_cfg.spawn_max_bots ? 1 : 0 );
-			G_Printf( "[KafkaMod] Spawn consumer started -> topic=%s maxBots=%d offsetReset=%s\n",
-				s_cfg.spawn_topic, s_cfg.spawn_max_bots,
+			G_Printf( "[KafkaMod] Spawn consumer started -> topic=%s maxBots=%d maxAgeSec=%d offsetReset=%s\n",
+				s_cfg.spawn_topic, s_cfg.spawn_max_bots, s_cfg.spawn_max_age_seconds,
 				s_cfg.spawn_from_earliest ? "earliest" : "latest" );
 		} else {
 			G_Printf( "[KafkaMod] WARNING: Failed to start Kafka spawn consumer thread!\n" );
@@ -622,6 +629,7 @@ void G_Kafka_Init( void ) {
 	memset( s_spawnedBotKickTime, 0, sizeof(s_spawnedBotKickTime) );
 	s_activeSpawnedBots = 0;
 	s_totalSpawnedBots = 0;
+	s_skippedExpiredSpawns = 0;
 	Kafka_GetWallClock( iso, sizeof(iso), &epochMs );
 	Com_sprintf( s_matchId, sizeof(s_matchId), "%lld", epochMs );
 
@@ -837,12 +845,30 @@ void G_Kafka_RunFrame( void ) {
 	{
 		char rawMsg[2048];
 		int64_t offset = 0;
-		if ( kafka_consumer_poll( s_kafkaConsumer, rawMsg, sizeof(rawMsg), &offset ) ) {
+		int64_t msgTimestampMs = 0;
+		if ( kafka_consumer_poll( s_kafkaConsumer, rawMsg, sizeof(rawMsg), &offset, &msgTimestampMs ) ) {
 			char botName[KAFKA_SPAWN_MAX_NAME + 1];
 			char botType[64];
 			char team[32];
 			char resolvedType[64] = {0};
 			float skill = s_cfg.spawn_default_skill;
+
+			/* Check message age against spawn.max_age_seconds (0 = disabled) */
+			if ( s_cfg.spawn_max_age_seconds > 0 && msgTimestampMs > 0 ) {
+				char isoNow[40];
+				long long nowEpochMs = 0;
+				long long ageMs;
+				Kafka_GetWallClock( isoNow, sizeof(isoNow), &nowEpochMs );
+				ageMs = nowEpochMs - (long long)msgTimestampMs;
+				if ( ageMs > (long long)s_cfg.spawn_max_age_seconds * 1000LL ) {
+					s_skippedExpiredSpawns++;
+					if ( s_cfg.debug ) {
+						G_Printf( "[KafkaMod][%s] Skipped expired spawn message at offset=%lld (age=%llds > maxAge=%ds)\n",
+							s_cfg.spawn_topic, (long long)offset, ageMs / 1000LL, s_cfg.spawn_max_age_seconds );
+					}
+					return;
+				}
+			}
 
 			if ( Kafka_ParseSpawnMessage( rawMsg, botName, sizeof(botName), botType, sizeof(botType), &skill, team, sizeof(team) ) ) {
 				int clientNum = G_KafkaAddBot( botType, skill, team, botName, resolvedType, sizeof(resolvedType) );
@@ -903,8 +929,9 @@ void G_Kafka_PrintStatus( void ) {
 		char cerr[256] = {0};
 		kafka_consumer_get_stats( s_kafkaConsumer, &cst );
 		kafka_consumer_last_error( s_kafkaConsumer, cerr, sizeof(cerr) );
-		G_Printf( "[KafkaMod] spawn=ON topic=%s active=%d/%d totalSpawned=%d fetched=%llu nextOffset=%lld paused=%d errors=%llu%s%s\n",
+		G_Printf( "[KafkaMod] spawn=ON topic=%s active=%d/%d totalSpawned=%d skippedExpired=%d maxAgeSec=%d fetched=%llu nextOffset=%lld paused=%d errors=%llu%s%s\n",
 			s_cfg.spawn_topic, s_activeSpawnedBots, s_cfg.spawn_max_bots, s_totalSpawnedBots,
+			s_skippedExpiredSpawns, s_cfg.spawn_max_age_seconds,
 			(unsigned long long)cst.fetched, (long long)cst.next_offset, cst.paused,
 			(unsigned long long)cst.errors,
 			cerr[0] ? " last_err=" : "",

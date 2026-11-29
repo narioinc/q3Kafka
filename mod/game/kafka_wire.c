@@ -1082,6 +1082,7 @@ struct kafka_consumer_s {
     int     has_msg;
     char    msg_val[KAFKA_CONSUMER_MAX_VAL];
     int64_t msg_offset;
+    int64_t msg_timestamp_ms;
 
     kafka_consumer_stats_t stats;
     char last_error[256];
@@ -1196,7 +1197,8 @@ static int parse_record_batch_first(
     const uint8_t *data, size_t data_len,
     int64_t min_offset,
     char *out_val, size_t out_val_sz,
-    int64_t *out_offset)
+    int64_t *out_offset,
+    int64_t *out_timestamp_ms)
 {
     size_t bpos = 0;
 
@@ -1205,6 +1207,7 @@ static int parse_record_batch_first(
         uint32_t batch_len = get_be32(data + bpos + 8);
         size_t batch_end = bpos + 12 + (size_t)batch_len;
         uint8_t magic;
+        int64_t first_timestamp;
         int32_t rec_count, r;
         size_t rpos;
 
@@ -1216,6 +1219,7 @@ static int parse_record_batch_first(
             bpos = batch_end;
             continue;
         }
+        first_timestamp = (int64_t)get_be64(data + bpos + 27);
         rec_count = (int32_t)get_be32(data + bpos + 57);
         rpos = bpos + 61;
 
@@ -1252,6 +1256,7 @@ static int parse_record_batch_first(
                 }
                 out_val[copy_n] = '\0';
                 *out_offset = base_offset + off_delta;
+                if (out_timestamp_ms) *out_timestamp_ms = first_timestamp + ts_delta;
                 return 1;
             }
             rpos = rec_end;
@@ -1262,7 +1267,7 @@ static int parse_record_batch_first(
 }
 
 /* Returns 1 if a record was fetched, 0 if no new records yet, -1 on error */
-static int consumer_fetch_one(kafka_consumer_t *c, char *out_val, size_t out_val_sz, int64_t *out_offset, char *err_buf, size_t err_sz) {
+static int consumer_fetch_one(kafka_consumer_t *c, char *out_val, size_t out_val_sz, int64_t *out_offset, int64_t *out_timestamp_ms, char *err_buf, size_t err_sz) {
     uint8_t req[512];
     uint8_t hdr[4];
     uint8_t *resp = NULL;
@@ -1356,7 +1361,7 @@ static int consumer_fetch_one(kafka_consumer_t *c, char *out_val, size_t out_val
     if (pos + 4 > resp_len) { free(resp); return 0; }
     records_len = (int32_t)get_be32(resp + pos); pos += 4;
     if (records_len > 0 && pos + (size_t)records_len <= resp_len) {
-        found = parse_record_batch_first(resp + pos, (size_t)records_len, c->next_offset, out_val, out_val_sz, out_offset);
+        found = parse_record_batch_first(resp + pos, (size_t)records_len, c->next_offset, out_val, out_val_sz, out_offset, out_timestamp_ms);
         if (found == 1) {
             c->next_offset = *out_offset + 1;
         }
@@ -1375,24 +1380,28 @@ static void *consumer_thread_main(void *arg)
     kafka_consumer_t *c = (kafka_consumer_t *)arg;
 
     for (;;) {
-        int can_fetch, has_msg, stopping;
+        int stopping;
         char err[256] = {0};
         char val[KAFKA_CONSUMER_MAX_VAL];
         int64_t off = 0;
+        int64_t ts_ms = 0;
         int rc;
 
 #ifdef _WIN32
-        EnterCriticalSection(&c->lock);
-        can_fetch = c->can_fetch;
-        has_msg = c->has_msg;
-        stopping = c->stopping;
-        c->stats.paused = !can_fetch;
-        LeaveCriticalSection(&c->lock);
+        {
+            int can_fetch, has_msg;
+            EnterCriticalSection(&c->lock);
+            can_fetch = c->can_fetch;
+            has_msg = c->has_msg;
+            stopping = c->stopping;
+            c->stats.paused = !can_fetch;
+            LeaveCriticalSection(&c->lock);
 
-        if (stopping) break;
-        if (!can_fetch || has_msg) {
-            WaitForSingleObject(c->event_wake, 150);
-            continue;
+            if (stopping) break;
+            if (!can_fetch || has_msg) {
+                WaitForSingleObject(c->event_wake, 150);
+                continue;
+            }
         }
 #else
         pthread_mutex_lock(&c->lock);
@@ -1447,12 +1456,13 @@ static void *consumer_thread_main(void *arg)
             }
         }
 
-        rc = consumer_fetch_one(c, val, sizeof(val), &off, err, sizeof(err));
+        rc = consumer_fetch_one(c, val, sizeof(val), &off, &ts_ms, err, sizeof(err));
         if (rc == 1) {
 #ifdef _WIN32
             EnterCriticalSection(&c->lock);
             copy_str(c->msg_val, sizeof(c->msg_val), val);
             c->msg_offset = off;
+            c->msg_timestamp_ms = ts_ms;
             c->has_msg = 1;
             c->stats.fetched++;
             c->stats.next_offset = c->next_offset;
@@ -1462,6 +1472,7 @@ static void *consumer_thread_main(void *arg)
             pthread_mutex_lock(&c->lock);
             copy_str(c->msg_val, sizeof(c->msg_val), val);
             c->msg_offset = off;
+            c->msg_timestamp_ms = ts_ms;
             c->has_msg = 1;
             c->stats.fetched++;
             c->stats.next_offset = c->next_offset;
@@ -1559,7 +1570,7 @@ void kafka_consumer_set_can_fetch(kafka_consumer_t *c, int can_fetch) {
 #endif
 }
 
-int kafka_consumer_poll(kafka_consumer_t *c, char *out_val, size_t out_val_sz, int64_t *out_offset) {
+int kafka_consumer_poll(kafka_consumer_t *c, char *out_val, size_t out_val_sz, int64_t *out_offset, int64_t *out_timestamp_ms) {
     int got = 0;
     if (!c || !out_val || out_val_sz == 0) return 0;
 
@@ -1568,6 +1579,7 @@ int kafka_consumer_poll(kafka_consumer_t *c, char *out_val, size_t out_val_sz, i
     if (c->has_msg) {
         copy_str(out_val, out_val_sz, c->msg_val);
         if (out_offset) *out_offset = c->msg_offset;
+        if (out_timestamp_ms) *out_timestamp_ms = c->msg_timestamp_ms;
         c->has_msg = 0;
         got = 1;
         if (c->can_fetch) SetEvent(c->event_wake);
@@ -1578,6 +1590,7 @@ int kafka_consumer_poll(kafka_consumer_t *c, char *out_val, size_t out_val_sz, i
     if (c->has_msg) {
         copy_str(out_val, out_val_sz, c->msg_val);
         if (out_offset) *out_offset = c->msg_offset;
+        if (out_timestamp_ms) *out_timestamp_ms = c->msg_timestamp_ms;
         c->has_msg = 0;
         got = 1;
         if (c->can_fetch) pthread_cond_signal(&c->cond_wake);

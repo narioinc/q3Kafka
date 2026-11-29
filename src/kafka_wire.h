@@ -69,7 +69,7 @@ kafka_consumer_t *kafka_consumer_create(const kafka_config_t *cfg, const char *t
 void kafka_consumer_set_can_fetch(kafka_consumer_t *c, int can_fetch);
 
 /* Non-blocking pop of next fetched record value. Returns 1 if a record was returned, 0 otherwise. */
-int kafka_consumer_poll(kafka_consumer_t *c, char *out_val, size_t out_val_sz, int64_t *out_offset);
+int kafka_consumer_poll(kafka_consumer_t *c, char *out_val, size_t out_val_sz, int64_t *out_offset, int64_t *out_timestamp_ms);
 
 /* Stop and destroy the consumer. */
 void kafka_consumer_destroy(kafka_consumer_t *c);
