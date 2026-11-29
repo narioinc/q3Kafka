@@ -1,47 +1,151 @@
 # Quake III Arena Kafka Telemetry Mod (`kafkaq3`)
 
-A native Quake III Arena 1.32 server/game mod (`qagamex86.dll`) that publishes live in-game telemetry directly to Apache Kafka over **PLAINTEXT** or **SSL/TLS** (including CA verification and mTLS client certificates), configured from an external `kafka.conf` file with per-message-type topic routing and automatic default-topic fallbacks.
+A native Quake III Arena (Point Release 1.32) game module (`qagamex86.dll`) that streams real-time in-game combat and item telemetry directly to **Apache Kafka** over **PLAINTEXT** or **SSL/TLS** (including custom CA verification and mutual TLS).
 
-## Features
+---
 
-- **External Config File (`kafkaq3/kafka.conf`)**: Automatically loaded on map start from `g_kafkaConfigFile` (default `kafkaq3/kafka.conf`, or any external absolute path). Edit the file and run `kafka_reconnect` in the Quake 3 console to reload connectivity/topics live without restarting.
-- **In-Process Native Kafka Producer with SSL/TLS**: Zero external runtime DLL dependencies (mbedTLS 3.6.2 is statically linked into `qagamex86.dll`; only standard Windows system DLLs `WS2_32.dll`, `bcrypt.dll`, `KERNEL32.dll`, `msvcrt.dll` are imported). Implements Kafka `ProduceRequest v3` + `RecordBatch v2` (CRC32-C), compatible with Kafka 0.11 through 4.x.
-- **Non-Blocking Multi-Topic Background Thread**: All death and pickup events share a single persistent TCP/TLS connection and lock-protected ring buffer so gameplay never blocks on network I/O.
-- **Per-Message-Type Topic Routing with Default Fallbacks**:
-  - **Deaths** default to `topic.deaths` (`quake3-deaths`), with optional per-type overrides: `topic.deaths.player_kill`, `topic.deaths.player_death`, `topic.deaths.player_suicide`, `topic.deaths.bot_kill`, `topic.deaths.bot_suicide`, `topic.deaths.bot_world_death`.
-  - **Item Pickups** default to `topic.pickups` (`quake3-pickups`), with optional per-type overrides: `topic.pickups.weapon`, `topic.pickups.ammo`, `topic.pickups.health`, `topic.pickups.armor`, `topic.pickups.powerup`, `topic.pickups.holdable`, `topic.pickups.team_flag`.
-  - Any per-type topic left unset/empty automatically falls back to `topic.deaths` or `topic.pickups`.
+## 1. Purpose
 
-## External Configuration (`kafkaq3/kafka.conf`)
+Quake III Arena's built-in `games.log` only writes minimal text lines and requires external log tailers to extract basic kill/item lines. **`kafkaq3`** hooks directly into the live Quake III Arena server/game engine (`player_die()` in `g_combat.c` and `Touch_Item()` in `g_items.c`) so every death and item pickup is captured with full engine state and published directly to Kafka as structured JSON:
 
-Installed automatically to `<Quake 3 Arena>/kafkaq3/kafka.conf` from [mod/kafkaq3/kafka.conf](mod/kafkaq3/kafka.conf). You can also point to any external file via `+set g_kafkaConfigFile "<path>"` or `KAFKA_CONFIG="<path>" ./scripts/run_quake3_kafka.sh`.
+- **Deaths stream** (default topic: `quake3-deaths`): Captures every death event — human player kills, human player deaths, suicides, bot-on-bot kills, and world/environmental deaths (lava, falling, void, crush, telefrag). Includes killer & victim identities, bot skill, weapon/means-of-death, splash vs. direct hit, damage dealt, gib status, airborne (airshot) flag, 3D positions & velocity, Euclidean kill distance, remaining killer health/armor, scores, awards, active powerups, map metadata, and match timestamps.
+- **Item Pickups stream** (default topic: `quake3-pickups`): Captures every weapon, ammo, health, armor, powerup, holdable item, and CTF flag pickup by players and bots. Includes before/after health, armor, and ammo values, item category/classname/quantity, dropped vs. map-spawned flag, respawn timer, 3D coordinates, and player state.
+- **Per-Message-Type Topic Routing**: Any individual death type (`player_kill`, `player_death`, `player_suicide`, `bot_kill`, `bot_suicide`, `bot_world_death`) or pickup category (`weapon`, `ammo`, `health`, `armor`, `powerup`, `holdable`, `team_flag`) can be routed to its own Kafka topic via an external config file, automatically falling back to the default topic when omitted.
+
+### How It Works Under the Hood
+
+- **Zero External Runtime DLLs**: The mod compiles to a standalone 32-bit Windows PE DLL (`qagamex86.dll`) that imports only standard OS libraries (`WS2_32.dll`, `bcrypt.dll`, `KERNEL32.dll`, `msvcrt.dll`). **mbedTLS 3.6.2** is statically linked for SSL/TLS.
+- **Native Kafka Wire Protocol**: Implements Apache Kafka's binary protocol (`ProduceRequest v3` + `RecordBatch v2` with CRC32-C), compatible with Apache Kafka `0.11` through `4.x` (and Kafka-compatible brokers such as Redpanda/Confluent).
+- **Non-Blocking Gameplay**: Events are serialized and pushed into a lock-protected in-memory ring buffer (`512` slots) and sent asynchronously by a background worker thread over a persistent TCP/TLS connection, so game ticks never stutter even if Kafka is unreachable or reconnecting.
+
+---
+
+## 2. Repository Layout
+
+```text
+.
+├── src/
+│   ├── kafka_wire.h / kafka_wire.c   # Pure-C multi-topic Kafka wire protocol producer (PLAINTEXT + mbedTLS SSL/TLS)
+│   └── g_kafka.h / g_kafka.c         # External config loader, topic router, death & pickup JSON telemetry
+├── mod/
+│   ├── game/                         # Quake III Arena 1.32 game module source with Kafka hooks
+│   └── kafkaq3/
+│       ├── kafka.conf                # Default external key=value configuration file
+│       ├── kafka.cfg                 # Optional Quake 3 CVar config file
+│       └── description.txt           # Mod title displayed in Quake 3's Mods menu
+├── tests/
+│   └── test_kafka_wire.c             # Standalone Linux unit tests (PLAINTEXT & SSL/TLS multi-topic)
+├── scripts/
+│   ├── gen_kafka_certs.sh            # Generates local CA & PKCS12 keystore for Kafka SSL testing
+│   ├── run_quake3_kafka.sh           # Launches local Quake 3 Arena in windowed mode via Proton/Wine
+│   └── consume_deaths.sh             # Consumes and prints messages from any Kafka topic
+├── Dockerfile.builder                # Reproducible Debian + MinGW-w64 i686 + static mbedTLS 3.6.2 builder
+├── docker-compose.yml                # Local Apache Kafka 3.9.0 (KRaft) with PLAINTEXT:9092 & SSL:9094
+└── Makefile                          # Build, unit test, and install targets
+```
+
+---
+
+## 3. Prerequisites
+
+- **To build**:
+  - Docker (used by `Dockerfile.builder` to cross-compile `qagamex86.dll` with `i686-w64-mingw32-gcc` and static mbedTLS 3.6.2)
+  - `make`
+- **To run with Quake III Arena**:
+  - An existing **Quake III Arena 1.32** installation (with `quake3.exe` and `baseq3/pak0.pk3`..`pak8.pk3`).
+  - On **Linux**: Steam **Proton** (recommended) or **Wine**.
+  - On **Windows**: Runs natively with `quake3.exe`.
+- **To receive messages**:
+  - Any reachable Apache Kafka broker (`PLAINTEXT` or `SSL`), or the included local Docker Compose Kafka 3.9.0 broker.
+
+---
+
+## 4. Building the Mod
+
+### Step 1: Build the Cross-Compiler Image (one-time)
+
+```bash
+make builder
+```
+
+This builds the `q3-mingw-builder` Docker image containing `gcc-mingw-w64-i686` and statically compiled `mbedTLS 3.6.2` libraries for both Windows (`i686`) and Linux (`x86_64`).
+
+### Step 2: Compile `qagamex86.dll`
+
+```bash
+make dll
+```
+
+Output artifacts are placed in `build/kafkaq3/`:
+- `build/kafkaq3/qagamex86.dll`
+- `build/kafkaq3/kafka.conf`
+- `build/kafkaq3/kafka.cfg`
+- `build/kafkaq3/description.txt`
+
+### Step 3: Install into Your Existing Quake III Arena Folder
+
+```bash
+# Default Q3_DIR is /home/narioinc/.steam/debian-installation/steamapps/common/Quake 3 Arena
+make install
+
+# Or specify your custom Quake 3 Arena installation directory:
+make install Q3_DIR="/path/to/Quake 3 Arena"
+```
+
+This copies the mod files into `<Quake 3 Arena>/kafkaq3/`. Your existing `baseq3/` folder is never modified.
+
+### Optional: Run the Producer Unit Tests
+
+With the local Kafka broker running (see Section 6), run:
+
+```bash
+make test
+```
+
+This tests synchronous and asynchronous multi-topic publishing over both `PLAINTEXT` (`127.0.0.1:9092`) and CA-verified `SSL/TLS` (`127.0.0.1:9094`).
+
+---
+
+## 5. Configuration
+
+### External Config File (`kafka.conf`)
+
+On every map start (and whenever `kafka_reconnect` is run in the console), the mod automatically loads the external key/value file specified by the `g_kafkaConfigFile` CVar (default: `kafkaq3/kafka.conf` relative to the Quake 3 Arena directory, or any absolute path).
+
+Edit `<Quake 3 Arena>/kafkaq3/kafka.conf` directly:
 
 ```properties
+# Master toggle (1 = enabled, 0 = disabled)
 enabled = 1
-bootstrap.servers = 127.0.0.1:9092
-security.protocol = PLAINTEXT
 
-# SSL / TLS (when security.protocol = SSL)
+# Kafka broker connectivity
+bootstrap.servers = 127.0.0.1:9092
+security.protocol = PLAINTEXT        # PLAINTEXT or SSL
+
+# SSL / TLS settings (used when security.protocol = SSL)
+# Paths can be relative to the Quake 3 Arena directory (e.g. kafkaq3/ca.crt)
+# or absolute (under Proton/Wine, Linux paths are accessible via Z:/path/to/file)
 ssl.ca.location =
 ssl.certificate.location =
 ssl.key.location =
 ssl.key.password =
-ssl.insecure = 0
+ssl.insecure = 0                     # Set to 1 only to skip cert verification on dev brokers
 
 client.id = quake3-kafka-mod
 timeout.ms = 5000
 
+# Stream toggles & filtering
 deaths.enabled = 1
 pickups.enabled = 1
-player.only = 0
-log.file = kafka_events.jsonl
-debug = 1
+player.only = 0                      # 0 = all players & bots, 1 = human-player events only
+log.file = kafka_events.jsonl        # Optional local JSONL mirror inside kafkaq3/ (empty disables)
+debug = 1                            # Print concise event lines in the Quake 3 console
 
 # Default topics (used whenever a per-type topic below is omitted or empty)
 topic.deaths = quake3-deaths
 topic.pickups = quake3-pickups
 
-# Optional per-death-type overrides
+# Optional per-death-type topic overrides (falls back to topic.deaths)
 # topic.deaths.player_kill =
 # topic.deaths.player_death =
 # topic.deaths.player_suicide =
@@ -49,7 +153,7 @@ topic.pickups = quake3-pickups
 # topic.deaths.bot_suicide =
 # topic.deaths.bot_world_death =
 
-# Optional per-pickup-type overrides
+# Optional per-pickup-type topic overrides (falls back to topic.pickups)
 # topic.pickups.weapon =
 # topic.pickups.ammo =
 # topic.pickups.health =
@@ -59,44 +163,270 @@ topic.pickups = quake3-pickups
 # topic.pickups.team_flag =
 ```
 
-**In-game console commands:**
-- `kafka_status` — prints active config file, broker, protocol, default topics, delivery counts (`enqueued`/`sent`/`failed`/`dropped`), and last error.
-- `kafka_reconnect` — reloads the external config file and reconnects the Kafka producer live.
+### SSL / TLS Examples
 
-## Event Payloads
+**Server-authenticated TLS (custom CA):**
+```properties
+bootstrap.servers = kafka.example.com:9094
+security.protocol = SSL
+ssl.ca.location = kafkaq3/ca.crt
+ssl.insecure = 0
+```
 
-- **Death events** (`event_category: "death"`): `event_type`, `player_involved`, `timestamp_utc`/`timestamp_ms`, `match_time_ms`, `map` (`name`, `title`), `game` (`gametype`, limits, `team_scores`), `weapon` (`mod_id`, `mod_name`, `name`, `is_splash`, `inflictor_classname`), `killer` & `victim` (clean/raw name, `client_num`, `is_bot`, `team`, `model`, `bot_skill`, `health`, `armor`, `active_weapon`/`held_weapon`, `score`, `deaths`, `awards`, 3D `position`, `velocity`, `airborne`, `powerups`), and `combat` (`damage`, `final_health`, `gibbed`, `is_self_kill`, `is_world_kill`, `is_team_kill`, `distance_units`, `was_excellent_multikill`, `was_gauntlet_humiliation`).
-- **Pickup events** (`event_category: "pickup"`): `event_type`, `player_involved`, timing, `map`, `game`, `player` (name, `is_bot`, `team`, `model`, `health_before`/`health_after`, `armor_before`/`armor_after`, `ammo_before`/`ammo_after`, `active_weapon`, `score`, `deaths`, 3D `position`, `powerups`), and `item` (`category`, `classname`, `name`, `tag`, `quantity`, `was_dropped`, `already_owned`, `respawn_seconds`, 3D `position`).
+**Mutual TLS (mTLS with client certificate & key):**
+```properties
+bootstrap.servers = kafka.example.com:9094
+security.protocol = SSL
+ssl.ca.location = kafkaq3/ca.crt
+ssl.certificate.location = kafkaq3/client.crt
+ssl.key.location = kafkaq3/client.key
+ssl.key.password = optional-passphrase
+```
 
-## Quick Start
+**Self-signed dev broker (skip certificate verification):**
+```properties
+bootstrap.servers = 127.0.0.1:9094
+security.protocol = SSL
+ssl.insecure = 1
+```
 
-### 1. Start Local Kafka (`PLAINTEXT:9092` + `SSL:9094`)
+### Per-Message-Type Topic Routing
+
+| Event Category | Message Type | Config Key | Fallback Default |
+|---|---|---|---|
+| Death | Human killed bot/player | `topic.deaths.player_kill` | `topic.deaths` (`quake3-deaths`) |
+| Death | Human killed by bot/player/world | `topic.deaths.player_death` | `topic.deaths` (`quake3-deaths`) |
+| Death | Human suicide | `topic.deaths.player_suicide` | `topic.deaths` (`quake3-deaths`) |
+| Death | Bot killed bot | `topic.deaths.bot_kill` | `topic.deaths` (`quake3-deaths`) |
+| Death | Bot suicide | `topic.deaths.bot_suicide` | `topic.deaths` (`quake3-deaths`) |
+| Death | Bot died to world/hazard | `topic.deaths.bot_world_death` | `topic.deaths` (`quake3-deaths`) |
+| Pickup | Weapons (Rocket Launcher, Railgun, etc.) | `topic.pickups.weapon` | `topic.pickups` (`quake3-pickups`) |
+| Pickup | Ammo boxes (Rockets, Slugs, Shells, etc.) | `topic.pickups.ammo` | `topic.pickups` (`quake3-pickups`) |
+| Pickup | Health (5/25/50/Mega Health) | `topic.pickups.health` | `topic.pickups` (`quake3-pickups`) |
+| Pickup | Armor (Shard, Combat, Heavy Armor) | `topic.pickups.armor` | `topic.pickups` (`quake3-pickups`) |
+| Pickup | Powerups (Quad, Haste, Battlesuit, etc.) | `topic.pickups.powerup` | `topic.pickups` (`quake3-pickups`) |
+| Pickup | Holdables (Medkit, Personal Teleporter) | `topic.pickups.holdable` | `topic.pickups` (`quake3-pickups`) |
+| Pickup | CTF Flags | `topic.pickups.team_flag` | `topic.pickups` (`quake3-pickups`) |
+
+### In-Game Console Commands
+
+Open the Quake 3 console (`~`) while in a match:
+
+- `kafka_status` — displays the loaded config path, broker, protocol (`PLAINTEXT`/`SSL`), active default topics, delivery counters (`enqueued`, `sent`, `failed`, `dropped`), and last error message if any.
+- `kafka_reconnect` — reloads `g_kafkaConfigFile` and reconnects the Kafka producer immediately without restarting the map.
+
+---
+
+## 6. Running with an Existing Quake III Arena Install
+
+### Step 1: Start a Kafka Broker (or Use Your Own)
+
+If you want a local test broker supporting both `PLAINTEXT` (`127.0.0.1:9092`) and `SSL` (`127.0.0.1:9094`):
 
 ```bash
 ./scripts/gen_kafka_certs.sh
+cp certs/ca.crt "/path/to/Quake 3 Arena/kafkaq3/ca.crt"   # needed only if testing SSL
+
 docker compose up -d --wait
+
+# Create the default topics (and any custom per-type topics you configured)
 docker exec quake3-kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --create --if-not-exists --topic quake3-deaths --partitions 1 --replication-factor 1
 docker exec quake3-kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --create --if-not-exists --topic quake3-pickups --partitions 1 --replication-factor 1
 ```
 
-### 2. Build, Unit Test, & Install the Mod
+### Step 2: Watch Incoming Messages
+
+In a separate terminal:
 
 ```bash
-make builder   # one-time: builds MinGW-w64 + static mbedTLS 3.6.2 builder image
-make test      # runs PLAINTEXT & SSL/TLS multi-topic unit tests against Kafka
-make install   # compiles qagamex86.dll and installs mod + kafka.conf to Quake 3 Arena/kafkaq3/
+# Stream death events:
+./scripts/consume_deaths.sh quake3-deaths
+
+# Stream pickup events:
+./scripts/consume_deaths.sh quake3-pickups
 ```
 
-### 3. Watch Live Kafka Topics & Launch Quake 3 (Windowed)
+### Step 3: Launch Quake III Arena with the Mod
+
+> **Important:** Because Quake III Arena defaults to QVM bytecode (`vm_game 2`), you **must** pass `+set fs_game kafkaq3 +set sv_pure 0 +set vm_game 0` so `quake3.exe` loads the native `kafkaq3/qagamex86.dll`.
+
+#### Option A: Linux (Steam Proton / Wine) via Helper Script
 
 ```bash
-# Watch deaths or pickups:
-./scripts/consume_deaths.sh quake3-deaths
-./scripts/consume_deaths.sh quake3-pickups
-
-# Launch Quake III Arena in windowed mode using kafkaq3/kafka.conf:
+# Windowed mode on q3dm17 using <Quake 3 Arena>/kafkaq3/kafka.conf:
 ./scripts/run_quake3_kafka.sh q3dm17
 
-# Or point to a custom external config file:
-KAFKA_CONFIG=kafkaq3/my-ssl.conf ./scripts/run_quake3_kafka.sh q3dm17
+# Point to a custom external config file:
+KAFKA_CONFIG="Z:/path/to/custom-kafka.conf" ./scripts/run_quake3_kafka.sh q3dm17
 ```
+
+#### Option B: Windows (Native `quake3.exe`)
+
+```bat
+cd "C:\Program Files (x86)\Steam\steamapps\common\Quake 3 Arena"
+quake3.exe +set fs_game kafkaq3 +set sv_pure 0 +set vm_game 0 +set r_fullscreen 0 +set g_kafkaConfigFile kafkaq3/kafka.conf +map q3dm17 +addbot sarge 2 +addbot visor 2
+```
+
+#### Option C: Steam Launch Options
+
+In Steam, right-click **Quake III Arena → Properties → Launch Options** and set:
+
+```text
++set fs_game kafkaq3 +set sv_pure 0 +set vm_game 0 +set r_fullscreen 0 +set g_kafkaConfigFile kafkaq3/kafka.conf
+```
+
+---
+
+## 7. Event Message Formats
+
+Every Kafka message uses partition key `<map_name>:<player_or_victim_name>` (e.g. `q3dm17:Crash`) and a UTF-8 JSON value.
+
+### Sample Death Event (`event_category: "death"`)
+
+```json
+{
+  "schema_version": 1,
+  "event_category": "death",
+  "match_id": "1795943225740",
+  "event_seq": 2,
+  "event_type": "bot_kill",
+  "player_involved": false,
+  "timestamp_utc": "2026-11-29T09:07:13.528Z",
+  "timestamp_ms": 1795943233528,
+  "match_time_ms": 7250,
+  "match_time_formatted": "00:07.250",
+  "server_time_ms": 7250,
+  "map": { "name": "q3dm17", "title": "The Longest Yard" },
+  "game": {
+    "gametype_id": 0,
+    "gametype": "FFA",
+    "hostname": "noname",
+    "fraglimit": 20,
+    "timelimit": 0,
+    "capturelimit": 8,
+    "bot_skill": 2,
+    "team_scores": { "red": 0, "blue": 0 }
+  },
+  "weapon": {
+    "mod_id": 7,
+    "mod_name": "MOD_ROCKET_SPLASH",
+    "name": "Rocket Launcher",
+    "is_splash": true,
+    "inflictor_classname": "worldspawn"
+  },
+  "killer": {
+    "client_num": 1,
+    "name": "Visor",
+    "raw_name": "Visor",
+    "is_bot": true,
+    "is_world": false,
+    "team": "free",
+    "model": "visor",
+    "bot_skill": " 3.00",
+    "health": 10,
+    "armor": 0,
+    "active_weapon": "Rocket Launcher",
+    "score": 1,
+    "deaths": 0,
+    "awards": { "impressive": 0, "excellent": 0, "gauntlet": 0, "defend": 0, "assist": 0, "captures": 0 },
+    "position": { "x": 246.1, "y": 944.1, "z": 352.3 },
+    "powerups": []
+  },
+  "victim": {
+    "client_num": 3,
+    "name": "Crash",
+    "raw_name": "Crash",
+    "is_bot": true,
+    "team": "free",
+    "model": "crash",
+    "bot_skill": " 3.00",
+    "held_weapon": "Machinegun",
+    "score": 0,
+    "deaths": 1,
+    "position": { "x": 57.3, "y": 764.4, "z": 352.1 },
+    "velocity": { "x": -222.3, "y": -317.8, "z": 205.8 },
+    "airborne": false,
+    "powerups": []
+  },
+  "combat": {
+    "damage": 63,
+    "final_health": -46,
+    "gibbed": true,
+    "is_self_kill": false,
+    "is_world_kill": false,
+    "is_team_kill": false,
+    "distance_units": 260.7,
+    "was_excellent_multikill": false,
+    "was_gauntlet_humiliation": false
+  }
+}
+```
+
+### Sample Item Pickup Event (`event_category: "pickup"`)
+
+```json
+{
+  "schema_version": 1,
+  "event_category": "pickup",
+  "match_id": "1795944035772",
+  "event_seq": 1,
+  "event_type": "bot_pickup",
+  "player_involved": false,
+  "timestamp_utc": "2026-11-29T09:20:37.871Z",
+  "timestamp_ms": 1795944037871,
+  "match_time_ms": 2500,
+  "match_time_formatted": "00:02.500",
+  "server_time_ms": 2500,
+  "map": { "name": "q3dm17", "title": "The Longest Yard" },
+  "game": {
+    "gametype_id": 0,
+    "gametype": "FFA",
+    "hostname": "noname",
+    "fraglimit": 20,
+    "timelimit": 0,
+    "capturelimit": 8
+  },
+  "player": {
+    "client_num": 2,
+    "name": "Ranger",
+    "raw_name": "Ranger",
+    "is_bot": true,
+    "team": "free",
+    "model": "ranger",
+    "bot_skill": " 3.00",
+    "health_before": 107,
+    "health_after": 107,
+    "armor_before": 0,
+    "armor_after": 0,
+    "ammo_before": 0,
+    "ammo_after": 5,
+    "active_weapon": "Machinegun",
+    "score": 0,
+    "deaths": 0,
+    "position": { "x": 378.0, "y": -498.0, "z": 352.0 },
+    "powerups": []
+  },
+  "item": {
+    "category": "ammo",
+    "classname": "ammo_rockets",
+    "name": "Rockets",
+    "tag": 5,
+    "quantity": 5,
+    "was_dropped": false,
+    "already_owned": false,
+    "respawn_seconds": 40,
+    "position": { "x": 368.0, "y": -464.0, "z": 343.1 }
+  }
+}
+```
+
+---
+
+## 8. Troubleshooting
+
+- **Mod isn't loading (`gamename` still shows `baseq3`)**: Ensure you launched with `+set fs_game kafkaq3 +set sv_pure 0 +set vm_game 0` and that `<Quake 3 Arena>/kafkaq3/qagamex86.dll` exists.
+- **No messages arriving in Kafka**: Open the Quake 3 console (`~`) and run `kafka_status`. Check `enqueued`, `sent`, `failed`, and `last_err`:
+  - `TCP connect failed`: Verify `bootstrap.servers` host/port and that your Kafka broker is listening on that interface.
+  - `Failed to load SSL CA file`: Under Proton/Wine, either place the PEM file inside `<Quake 3 Arena>/kafkaq3/` and use a relative path (`kafkaq3/ca.crt`), or prefix Linux absolute paths with `Z:/` (e.g. `Z:/home/user/certs/ca.crt`).
+  - `Kafka broker error_code=3` (`UNKNOWN_TOPIC_OR_PARTITION`): Create the topic on the broker or enable `auto.create.topics.enable=true`.
+- **Windowed mode resolution**: Change `+set r_mode 4` (800×600) to `6` (1024×768) or `8` (1280×1024) in `scripts/run_quake3_kafka.sh`.
