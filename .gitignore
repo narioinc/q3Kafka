@@ -1,6 +1,9 @@
 build/
 third_party/
 certs/
+docs/node_modules/
+docs/build/
+docs/.docusaurus/
 *.o
 *.dll
 *.qvm

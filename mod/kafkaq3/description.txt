@@ -1,1 +1,0 @@
-Kafka Death Telemetry Mod (kafkaq3)

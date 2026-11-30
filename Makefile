@@ -1,10 +1,10 @@
-# Makefile for Quake III Arena Kafka Telemetry Mod (kafkaq3)
+# Makefile for Quake III Arena Kafka Telemetry Mod (q3kafka)
 
 GAME_DIR := mod/game
 BUILD_DIR := build
-MOD_OUT := $(BUILD_DIR)/kafkaq3
+MOD_OUT := $(BUILD_DIR)/q3kafka
 DIST_DIR := $(BUILD_DIR)/dist
-BUNDLE_NAME := kafkaq3-win-x86.zip
+BUNDLE_NAME := q3kafka-win-x86.zip
 Q3_DIR := /home/narioinc/.steam/debian-installation/steamapps/common/Quake 3 Arena
 
 GAME_SRCS := \
@@ -40,16 +40,16 @@ dll: sync-src
 		-o $(MOD_OUT)/qagamex86.dll \
 		-L/opt/mbedtls-win32/lib -lmbedtls -lmbedx509 -lmbedcrypto \
 		-lws2_32 -lbcrypt -static-libgcc -Wl,--enable-stdcall-fixup
-	cp mod/kafkaq3/description.txt $(MOD_OUT)/description.txt
-	cp mod/kafkaq3/kafka.conf $(MOD_OUT)/kafka.conf
-	cp mod/kafkaq3/kafka.cfg $(MOD_OUT)/kafka.cfg
+	cp mod/q3kafka/description.txt $(MOD_OUT)/description.txt
+	cp mod/q3kafka/kafka.conf $(MOD_OUT)/kafka.conf
+	cp mod/q3kafka/kafka.cfg $(MOD_OUT)/kafka.cfg
 	@echo "Built $(MOD_OUT)/qagamex86.dll (with mbedTLS SSL/TLS support)"
 
 bundle: dll
 	mkdir -p $(DIST_DIR)
 	cp README.md $(MOD_OUT)/README.md
 	rm -f $(DIST_DIR)/$(BUNDLE_NAME) $(DIST_DIR)/$(BUNDLE_NAME).sha256
-	(cd $(BUILD_DIR) && zip -r dist/$(BUNDLE_NAME) kafkaq3/qagamex86.dll kafkaq3/kafka.conf kafkaq3/kafka.cfg kafkaq3/description.txt kafkaq3/README.md)
+	(cd $(BUILD_DIR) && zip -r dist/$(BUNDLE_NAME) q3kafka/qagamex86.dll q3kafka/kafka.conf q3kafka/kafka.cfg q3kafka/description.txt q3kafka/README.md)
 	(cd $(DIST_DIR) && sha256sum $(BUNDLE_NAME) > $(BUNDLE_NAME).sha256)
 	@echo "Created release bundle: $(DIST_DIR)/$(BUNDLE_NAME)"
 
@@ -63,12 +63,12 @@ test:
 		./$(BUILD_DIR)/test_kafka_wire"
 
 install: dll
-	mkdir -p "$(Q3_DIR)/kafkaq3"
-	cp $(MOD_OUT)/qagamex86.dll "$(Q3_DIR)/kafkaq3/qagamex86.dll"
-	cp $(MOD_OUT)/description.txt "$(Q3_DIR)/kafkaq3/description.txt"
-	cp $(MOD_OUT)/kafka.conf "$(Q3_DIR)/kafkaq3/kafka.conf"
-	cp $(MOD_OUT)/kafka.cfg "$(Q3_DIR)/kafkaq3/kafka.cfg"
-	@echo "Installed kafkaq3 mod to $(Q3_DIR)/kafkaq3"
+	mkdir -p "$(Q3_DIR)/q3kafka"
+	cp $(MOD_OUT)/qagamex86.dll "$(Q3_DIR)/q3kafka/qagamex86.dll"
+	cp $(MOD_OUT)/description.txt "$(Q3_DIR)/q3kafka/description.txt"
+	cp $(MOD_OUT)/kafka.conf "$(Q3_DIR)/q3kafka/kafka.conf"
+	cp $(MOD_OUT)/kafka.cfg "$(Q3_DIR)/q3kafka/kafka.cfg"
+	@echo "Installed q3kafka mod to $(Q3_DIR)/q3kafka"
 
 clean:
 	rm -rf $(BUILD_DIR)

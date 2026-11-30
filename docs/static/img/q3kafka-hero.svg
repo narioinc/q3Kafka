@@ -1,0 +1,129 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 440" width="1200" height="440" role="img" aria-label="q3kafka architecture banner">
+  <defs>
+    <linearGradient id="heroBg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#090a12"/>
+      <stop offset="50%" stop-color="#141326"/>
+      <stop offset="100%" stop-color="#0a1220"/>
+    </linearGradient>
+    <linearGradient id="fireGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#ff6b35"/>
+      <stop offset="100%" stop-color="#e63946"/>
+    </linearGradient>
+    <linearGradient id="streamOut" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#ff6b35"/>
+      <stop offset="100%" stop-color="#38bdf8"/>
+    </linearGradient>
+    <linearGradient id="streamIn" x1="100%" y1="0%" x2="0%" y2="0%">
+      <stop offset="0%" stop-color="#38bdf8"/>
+      <stop offset="100%" stop-color="#fbbf24"/>
+    </linearGradient>
+    <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse">
+      <path d="M 32 0 L 0 0 0 32" fill="none" stroke="#1e2238" stroke-width="0.8"/>
+    </pattern>
+    <filter id="softGlow" x="-20%" y="-20%" width="140%" height="140%">
+      <feGaussianBlur stdDeviation="5" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+  </defs>
+
+  <!-- Background & tactical grid -->
+  <rect width="1200" height="440" rx="20" fill="url(#heroBg)"/>
+  <rect width="1200" height="440" rx="20" fill="url(#grid)" opacity="0.55"/>
+  <rect x="2" y="2" width="1196" height="436" rx="18" fill="none" stroke="#282d4a" stroke-width="2"/>
+
+  <!-- Header brand strip -->
+  <text x="56" y="64" font-family="ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="38" font-weight="800" letter-spacing="-0.5" fill="#f8fafc">
+    q3<tspan fill="#ff6b35">kafka</tspan>
+  </text>
+  <text x="218" y="62" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="14" fill="#94a3b8">
+    Quake III Arena 1.32 Native Telemetry &amp; Bot-Spawn Mod
+  </text>
+  <rect x="932" y="36" width="212" height="32" rx="16" fill="#172033" stroke="#38bdf8" stroke-width="1.2"/>
+  <text x="1038" y="57" text-anchor="middle" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="12" font-weight="600" fill="#7dd3fc">
+    x86 PE32 · PLAINTEXT &amp; SSL
+  </text>
+
+  <!-- Left Card: Quake III Arena Engine -->
+  <g transform="translate(56, 108)">
+    <rect width="320" height="274" rx="16" fill="#111322" stroke="#e63946" stroke-width="2"/>
+    <rect width="320" height="44" rx="16" fill="#2a121b"/>
+    <rect y="28" width="320" height="16" fill="#2a121b"/>
+    <circle cx="24" cy="22" r="6" fill="#ff6b35"/>
+    <text x="42" y="27" font-family="ui-sans-serif, system-ui, sans-serif" font-size="15" font-weight="700" fill="#fca5a5">
+      Quake III Arena (qagamex86.dll)
+    </text>
+
+    <!-- Hook boxes -->
+    <rect x="18" y="62" width="284" height="52" rx="10" fill="#191c30" stroke="#333856" stroke-width="1.2"/>
+    <text x="32" y="84" font-family="ui-monospace, monospace" font-size="13" font-weight="700" fill="#ff6b35">player_die()</text>
+    <text x="32" y="103" font-family="ui-sans-serif, sans-serif" font-size="12" fill="#cbd5e1">Kills, deaths, weapons, 3D distance, gibs</text>
+
+    <rect x="18" y="128" width="284" height="52" rx="10" fill="#191c30" stroke="#333856" stroke-width="1.2"/>
+    <text x="32" y="150" font-family="ui-monospace, monospace" font-size="13" font-weight="700" fill="#38bdf8">Touch_Item()</text>
+    <text x="32" y="169" font-family="ui-sans-serif, sans-serif" font-size="12" fill="#cbd5e1">Weapons, ammo, health, armor, powerups</text>
+
+    <rect x="18" y="194" width="284" height="52" rx="10" fill="#191c30" stroke="#333856" stroke-width="1.2"/>
+    <text x="32" y="216" font-family="ui-monospace, monospace" font-size="13" font-weight="700" fill="#fbbf24">G_KafkaAddBot()</text>
+    <text x="32" y="235" font-family="ui-sans-serif, sans-serif" font-size="12" fill="#cbd5e1">Named bots (max 8), expiry filter, refill</text>
+  </g>
+
+  <!-- Center Streaming Pipes -->
+  <g transform="translate(376, 108)">
+    <!-- Outbound Deaths Pipe -->
+    <path d="M 8 88 C 120 88, 220 88, 434 88" fill="none" stroke="url(#streamOut)" stroke-width="4" stroke-dasharray="10 6" filter="url(#softGlow)"/>
+    <polygon points="444,88 430,80 430,96" fill="#38bdf8"/>
+    <rect x="120" y="66" width="206" height="28" rx="14" fill="#17192c" stroke="#ff6b35" stroke-width="1.3"/>
+    <text x="223" y="84" text-anchor="middle" font-family="ui-monospace, monospace" font-size="12" font-weight="700" fill="#fdba74">
+      Produce v3 · Deaths JSON
+    </text>
+
+    <!-- Outbound Pickups Pipe -->
+    <path d="M 8 154 C 120 154, 220 154, 434 154" fill="none" stroke="url(#streamOut)" stroke-width="4" stroke-dasharray="10 6" filter="url(#softGlow)"/>
+    <polygon points="444,154 430,146 430,162" fill="#38bdf8"/>
+    <rect x="120" y="132" width="206" height="28" rx="14" fill="#17192c" stroke="#38bdf8" stroke-width="1.3"/>
+    <text x="223" y="150" text-anchor="middle" font-family="ui-monospace, monospace" font-size="12" font-weight="700" fill="#7dd3fc">
+      Produce v3 · Pickups JSON
+    </text>
+
+    <!-- Inbound Spawn Pipe -->
+    <path d="M 440 220 C 320 220, 220 220, 14 220" fill="none" stroke="url(#streamIn)" stroke-width="4" stroke-dasharray="10 6" filter="url(#softGlow)"/>
+    <polygon points="4,220 18,212 18,228" fill="#fbbf24"/>
+    <rect x="116" y="198" width="214" height="28" rx="14" fill="#17192c" stroke="#fbbf24" stroke-width="1.3"/>
+    <text x="223" y="216" text-anchor="middle" font-family="ui-monospace, monospace" font-size="12" font-weight="700" fill="#fde68a">
+      Fetch v4 · Bot Spawn Queue
+    </text>
+
+    <!-- Transport badge -->
+    <rect x="138" y="252" width="170" height="26" rx="13" fill="#0f172a" stroke="#475569" stroke-width="1"/>
+    <text x="223" y="269" text-anchor="middle" font-family="ui-monospace, monospace" font-size="11" fill="#94a3b8">
+      mbedTLS 3.6.2 · Ring Buffer
+    </text>
+  </g>
+
+  <!-- Right Card: Apache Kafka Broker -->
+  <g transform="translate(824, 108)">
+    <rect width="320" height="274" rx="16" fill="#111322" stroke="#38bdf8" stroke-width="2"/>
+    <rect width="320" height="44" rx="16" fill="#0d2238"/>
+    <rect y="28" width="320" height="16" fill="#0d2238"/>
+    <circle cx="24" cy="22" r="6" fill="#38bdf8"/>
+    <text x="42" y="27" font-family="ui-sans-serif, system-ui, sans-serif" font-size="15" font-weight="700" fill="#bae6fd">
+      Apache Kafka Topics
+    </text>
+
+    <!-- Topic pills -->
+    <rect x="18" y="62" width="284" height="52" rx="10" fill="#161f33" stroke="#2c3e5e" stroke-width="1.2"/>
+    <text x="32" y="84" font-family="ui-monospace, monospace" font-size="13" font-weight="700" fill="#fca5a5">quake3-deaths</text>
+    <text x="32" y="103" font-family="ui-sans-serif, sans-serif" font-size="12" fill="#94a3b8">+ optional per-death-type topic overrides</text>
+
+    <rect x="18" y="128" width="284" height="52" rx="10" fill="#161f33" stroke="#2c3e5e" stroke-width="1.2"/>
+    <text x="32" y="150" font-family="ui-monospace, monospace" font-size="13" font-weight="700" fill="#7dd3fc">quake3-pickups</text>
+    <text x="32" y="169" font-family="ui-sans-serif, sans-serif" font-size="12" fill="#94a3b8">+ optional per-item-category overrides</text>
+
+    <rect x="18" y="194" width="284" height="52" rx="10" fill="#161f33" stroke="#2c3e5e" stroke-width="1.2"/>
+    <text x="32" y="216" font-family="ui-monospace, monospace" font-size="13" font-weight="700" fill="#fde68a">spawn</text>
+    <text x="32" y="235" font-family="ui-sans-serif, sans-serif" font-size="12" fill="#94a3b8">16-char name + bot type · TTL age filter</text>
+  </g>
+</svg>

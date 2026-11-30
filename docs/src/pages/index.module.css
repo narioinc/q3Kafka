@@ -1,0 +1,41 @@
+.heroBanner {
+  padding: 3.5rem 0 2.5rem;
+  text-align: center;
+  background: radial-gradient(circle at 50% 0%, #1d1930 0%, #0b0c14 70%);
+  border-bottom: 1px solid #23263d;
+}
+
+.heroImage {
+  max-width: 980px;
+  width: 100%;
+  height: auto;
+  margin: 0 auto 2rem;
+  border-radius: 14px;
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55);
+}
+
+.buttons {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 1rem;
+  flex-wrap: wrap;
+  margin-top: 1.5rem;
+}
+
+.features {
+  padding: 3.5rem 0;
+}
+
+.featureCard {
+  background: var(--ifm-background-surface-color);
+  border: 1px solid #252842;
+  border-radius: 12px;
+  padding: 1.5rem;
+  height: 100%;
+}
+
+.featureCard h3 {
+  color: var(--ifm-color-primary);
+  margin-bottom: 0.6rem;
+}

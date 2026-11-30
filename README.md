@@ -1,12 +1,22 @@
-# Quake III Arena Kafka Telemetry Mod (`kafkaq3`)
+<p align="center">
+  <img src="assets/q3kafka-logo.svg" alt="q3kafka logo" width="128" />
+</p>
 
-A native Quake III Arena (Point Release 1.32) game module (`qagamex86.dll`) that streams real-time in-game combat and item telemetry directly to **Apache Kafka** over **PLAINTEXT** or **SSL/TLS** (including custom CA verification and mutual TLS).
+<h1 align="center">q3kafka — Quake III Arena Kafka Telemetry &amp; Bot-Spawn Mod</h1>
+
+<p align="center">
+  <img src="assets/q3kafka-hero.svg" alt="q3kafka — Quake III Arena Kafka Telemetry &amp; Bot-Spawn Mod" width="100%" />
+</p>
+
+A native Quake III Arena (Point Release 1.32) game module (`qagamex86.dll`) that streams real-time in-game combat and item telemetry directly to **Apache Kafka** over **PLAINTEXT** or **SSL/TLS** (including custom CA verification and mutual TLS), and optionally consumes a `spawn` topic to dynamically spawn named bots.
+
+> Full interactive documentation is available in the Docusaurus site under [`docs/`](docs/).
 
 ---
 
 ## 1. Purpose
 
-Quake III Arena's built-in `games.log` only writes minimal text lines and requires external log tailers to extract basic kill/item lines. **`kafkaq3`** hooks directly into the live Quake III Arena server/game engine (`player_die()` in `g_combat.c` and `Touch_Item()` in `g_items.c`) so every death and item pickup is captured with full engine state and published directly to Kafka as structured JSON:
+Quake III Arena's built-in `games.log` only writes minimal text lines and requires external log tailers to extract basic kill/item lines. **`q3kafka`** hooks directly into the live Quake III Arena server/game engine (`player_die()` in `g_combat.c` and `Touch_Item()` in `g_items.c`) so every death and item pickup is captured with full engine state and published directly to Kafka as structured JSON:
 
 - **Deaths stream** (default topic: `quake3-deaths`): Captures every death event — human player kills, human player deaths, suicides, bot-on-bot kills, and world/environmental deaths (lava, falling, void, crush, telefrag). Includes killer & victim identities, bot skill, weapon/means-of-death, splash vs. direct hit, damage dealt, gib status, airborne (airshot) flag, 3D positions & velocity, Euclidean kill distance, remaining killer health/armor, scores, awards, active powerups, map metadata, and match timestamps.
 - **Item Pickups stream** (default topic: `quake3-pickups`): Captures every weapon, ammo, health, armor, powerup, holdable item, and CTF flag pickup by players and bots. Includes before/after health, armor, and ammo values, item category/classname/quantity, dropped vs. map-spawned flag, respawn timer, 3D coordinates, and player state.
@@ -30,7 +40,7 @@ Quake III Arena's built-in `games.log` only writes minimal text lines and requir
 │   └── g_kafka.h / g_kafka.c         # External config loader, topic router, death & pickup JSON telemetry
 ├── mod/
 │   ├── game/                         # Quake III Arena 1.32 game module source with Kafka hooks
-│   └── kafkaq3/
+│   └── q3kafka/
 │       ├── kafka.conf                # Default external key=value configuration file
 │       ├── kafka.cfg                 # Optional Quake 3 CVar config file
 │       └── description.txt           # Mod title displayed in Quake 3's Mods menu
@@ -65,13 +75,13 @@ Quake III Arena's built-in `games.log` only writes minimal text lines and requir
 
 Every commit to `main` automatically builds and publishes a ready-to-use **Windows x86 (`i386`)** release bundle via GitHub Actions ([`.github/workflows/release.yml`](.github/workflows/release.yml)) — no compiler or Docker required.
 
-1. Download **`kafkaq3-win-x86.zip`** from the [GitHub Releases](https://github.com/narioinc/q3Kafka/releases/latest) page (optional: verify integrity with `kafkaq3-win-x86.zip.sha256`).
-2. Extract the zip directly into your existing `Quake 3 Arena/` directory. This creates `Quake 3 Arena/kafkaq3/` containing:
+1. Download **`q3kafka-win-x86.zip`** from the [GitHub Releases](https://github.com/narioinc/q3Kafka/releases/latest) page (optional: verify integrity with `q3kafka-win-x86.zip.sha256`).
+2. Extract the zip directly into your existing `Quake 3 Arena/` directory. This creates `Quake 3 Arena/q3kafka/` containing:
    - `qagamex86.dll` (x86 PE32 DLL with statically linked mbedTLS 3.6.2)
    - `kafka.conf` (external connectivity & topic configuration)
    - `kafka.cfg`, `description.txt`, `README.md`
-3. Edit `Quake 3 Arena/kafkaq3/kafka.conf` with your Kafka broker, protocol (`PLAINTEXT` or `SSL`), and topics (see Section 6).
-4. Launch Quake III Arena with `+set fs_game kafkaq3 +set sv_pure 0 +set vm_game 0 +set sv_maxclients 16` (see Section 7).
+3. Edit `Quake 3 Arena/q3kafka/kafka.conf` with your Kafka broker, protocol (`PLAINTEXT` or `SSL`), and topics (see Section 6).
+4. Launch Quake III Arena with `+set fs_game q3kafka +set sv_pure 0 +set vm_game 0 +set sv_maxclients 16` (see Section 7).
 
 ---
 
@@ -88,15 +98,15 @@ This builds the `q3-mingw-builder` Docker image containing `gcc-mingw-w64-i686` 
 ### Step 2: Compile `qagamex86.dll` or Create the Release Bundle
 
 ```bash
-make dll      # compiles build/kafkaq3/qagamex86.dll
-make bundle   # builds build/dist/kafkaq3-win-x86.zip + .sha256
+make dll      # compiles build/q3kafka/qagamex86.dll
+make bundle   # builds build/dist/q3kafka-win-x86.zip + .sha256
 ```
 
-Output artifacts are placed in `build/kafkaq3/`:
-- `build/kafkaq3/qagamex86.dll`
-- `build/kafkaq3/kafka.conf`
-- `build/kafkaq3/kafka.cfg`
-- `build/kafkaq3/description.txt`
+Output artifacts are placed in `build/q3kafka/`:
+- `build/q3kafka/qagamex86.dll`
+- `build/q3kafka/kafka.conf`
+- `build/q3kafka/kafka.cfg`
+- `build/q3kafka/description.txt`
 
 ### Step 3: Install into Your Existing Quake III Arena Folder
 
@@ -108,7 +118,7 @@ make install
 make install Q3_DIR="/path/to/Quake 3 Arena"
 ```
 
-This copies the mod files into `<Quake 3 Arena>/kafkaq3/`. Your existing `baseq3/` folder is never modified.
+This copies the mod files into `<Quake 3 Arena>/q3kafka/`. Your existing `baseq3/` folder is never modified.
 
 ### Optional: Run the Producer Unit Tests
 
@@ -126,9 +136,9 @@ This tests synchronous and asynchronous multi-topic publishing over both `PLAINT
 
 ### External Config File (`kafka.conf`)
 
-On every map start (and whenever `kafka_reconnect` is run in the console), the mod automatically loads the external key/value file specified by the `g_kafkaConfigFile` CVar (default: `kafkaq3/kafka.conf` relative to the Quake 3 Arena directory, or any absolute path).
+On every map start (and whenever `kafka_reconnect` is run in the console), the mod automatically loads the external key/value file specified by the `g_kafkaConfigFile` CVar (default: `q3kafka/kafka.conf` relative to the Quake 3 Arena directory, or any absolute path).
 
-Edit `<Quake 3 Arena>/kafkaq3/kafka.conf` directly:
+Edit `<Quake 3 Arena>/q3kafka/kafka.conf` directly:
 
 ```properties
 # Master toggle (1 = enabled, 0 = disabled)
@@ -139,7 +149,7 @@ bootstrap.servers = 127.0.0.1:9092
 security.protocol = PLAINTEXT        # PLAINTEXT or SSL
 
 # SSL / TLS settings (used when security.protocol = SSL)
-# Paths can be relative to the Quake 3 Arena directory (e.g. kafkaq3/ca.crt)
+# Paths can be relative to the Quake 3 Arena directory (e.g. q3kafka/ca.crt)
 # or absolute (under Proton/Wine, Linux paths are accessible via Z:/path/to/file)
 ssl.ca.location =
 ssl.certificate.location =
@@ -154,7 +164,7 @@ timeout.ms = 5000
 deaths.enabled = 1
 pickups.enabled = 1
 player.only = 0                      # 0 = all players & bots, 1 = human-player events only
-log.file = kafka_events.jsonl        # Optional local JSONL mirror inside kafkaq3/ (empty disables)
+log.file = kafka_events.jsonl        # Optional local JSONL mirror inside q3kafka/ (empty disables)
 debug = 1                            # Print concise event lines in the Quake 3 console
 
 # Default topics (used whenever a per-type topic below is omitted or empty)
@@ -189,7 +199,7 @@ spawn.max_age_seconds = 1800         # Skip messages older than N seconds (defau
 
 ### Dynamic Bot Spawning (`spawn` Topic)
 
-Enable in `kafkaq3/kafka.conf` with `spawn.enabled = 1` (or `+set g_kafkaSpawnEnabled 1`). Ensure `sv_maxclients` is large enough for the human player plus up to 8 bots (e.g. `+set sv_maxclients 16`, which `scripts/run_quake3_kafka.sh` sets automatically).
+Enable in `q3kafka/kafka.conf` with `spawn.enabled = 1` (or `+set g_kafkaSpawnEnabled 1`). Ensure `sv_maxclients` is large enough for the human player plus up to 8 bots (e.g. `+set sv_maxclients 16`, which `scripts/run_quake3_kafka.sh` sets automatically).
 
 **Supported message formats on the `spawn` topic:**
 
@@ -245,7 +255,7 @@ EOF
 ```properties
 bootstrap.servers = kafka.example.com:9094
 security.protocol = SSL
-ssl.ca.location = kafkaq3/ca.crt
+ssl.ca.location = q3kafka/ca.crt
 ssl.insecure = 0
 ```
 
@@ -253,9 +263,9 @@ ssl.insecure = 0
 ```properties
 bootstrap.servers = kafka.example.com:9094
 security.protocol = SSL
-ssl.ca.location = kafkaq3/ca.crt
-ssl.certificate.location = kafkaq3/client.crt
-ssl.key.location = kafkaq3/client.key
+ssl.ca.location = q3kafka/ca.crt
+ssl.certificate.location = q3kafka/client.crt
+ssl.key.location = q3kafka/client.key
 ssl.key.password = optional-passphrase
 ```
 
@@ -301,7 +311,7 @@ If you want a local test broker supporting both `PLAINTEXT` (`127.0.0.1:9092`) a
 
 ```bash
 ./scripts/gen_kafka_certs.sh
-cp certs/ca.crt "/path/to/Quake 3 Arena/kafkaq3/ca.crt"   # needed only if testing SSL
+cp certs/ca.crt "/path/to/Quake 3 Arena/q3kafka/ca.crt"   # needed only if testing SSL
 
 docker compose up -d --wait
 
@@ -324,12 +334,12 @@ In a separate terminal:
 
 ### Step 3: Launch Quake III Arena with the Mod
 
-> **Important:** Because Quake III Arena defaults to QVM bytecode (`vm_game 2`), you **must** pass `+set fs_game kafkaq3 +set sv_pure 0 +set vm_game 0` so `quake3.exe` loads the native `kafkaq3/qagamex86.dll`.
+> **Important:** Because Quake III Arena defaults to QVM bytecode (`vm_game 2`), you **must** pass `+set fs_game q3kafka +set sv_pure 0 +set vm_game 0` so `quake3.exe` loads the native `q3kafka/qagamex86.dll`.
 
 #### Option A: Linux (Steam Proton / Wine) via Helper Script
 
 ```bash
-# Windowed mode on q3dm17 using <Quake 3 Arena>/kafkaq3/kafka.conf:
+# Windowed mode on q3dm17 using <Quake 3 Arena>/q3kafka/kafka.conf:
 ./scripts/run_quake3_kafka.sh q3dm17
 
 # Point to a custom external config file:
@@ -340,7 +350,7 @@ KAFKA_CONFIG="Z:/path/to/custom-kafka.conf" ./scripts/run_quake3_kafka.sh q3dm17
 
 ```bat
 cd "C:\Program Files (x86)\Steam\steamapps\common\Quake 3 Arena"
-quake3.exe +set fs_game kafkaq3 +set sv_pure 0 +set vm_game 0 +set r_fullscreen 0 +set g_kafkaConfigFile kafkaq3/kafka.conf +map q3dm17 +addbot sarge 2 +addbot visor 2
+quake3.exe +set fs_game q3kafka +set sv_pure 0 +set vm_game 0 +set r_fullscreen 0 +set g_kafkaConfigFile q3kafka/kafka.conf +map q3dm17 +addbot sarge 2 +addbot visor 2
 ```
 
 #### Option C: Steam Launch Options
@@ -348,7 +358,7 @@ quake3.exe +set fs_game kafkaq3 +set sv_pure 0 +set vm_game 0 +set r_fullscreen 
 In Steam, right-click **Quake III Arena → Properties → Launch Options** and set:
 
 ```text
-+set fs_game kafkaq3 +set sv_pure 0 +set vm_game 0 +set r_fullscreen 0 +set g_kafkaConfigFile kafkaq3/kafka.conf
++set fs_game q3kafka +set sv_pure 0 +set vm_game 0 +set r_fullscreen 0 +set g_kafkaConfigFile q3kafka/kafka.conf
 ```
 
 ---
@@ -500,9 +510,9 @@ Every Kafka message uses partition key `<map_name>:<player_or_victim_name>` (e.g
 
 ## 9. Troubleshooting
 
-- **Mod isn't loading (`gamename` still shows `baseq3`)**: Ensure you launched with `+set fs_game kafkaq3 +set sv_pure 0 +set vm_game 0` and that `<Quake 3 Arena>/kafkaq3/qagamex86.dll` exists.
+- **Mod isn't loading (`gamename` still shows `baseq3`)**: Ensure you launched with `+set fs_game q3kafka +set sv_pure 0 +set vm_game 0` and that `<Quake 3 Arena>/q3kafka/qagamex86.dll` exists.
 - **No messages arriving in Kafka**: Open the Quake 3 console (`~`) and run `kafka_status`. Check `enqueued`, `sent`, `failed`, and `last_err`:
   - `TCP connect failed`: Verify `bootstrap.servers` host/port and that your Kafka broker is listening on that interface.
-  - `Failed to load SSL CA file`: Under Proton/Wine, either place the PEM file inside `<Quake 3 Arena>/kafkaq3/` and use a relative path (`kafkaq3/ca.crt`), or prefix Linux absolute paths with `Z:/` (e.g. `Z:/home/user/certs/ca.crt`).
+  - `Failed to load SSL CA file`: Under Proton/Wine, either place the PEM file inside `<Quake 3 Arena>/q3kafka/` and use a relative path (`q3kafka/ca.crt`), or prefix Linux absolute paths with `Z:/` (e.g. `Z:/home/user/certs/ca.crt`).
   - `Kafka broker error_code=3` (`UNKNOWN_TOPIC_OR_PARTITION`): Create the topic on the broker or enable `auto.create.topics.enable=true`.
 - **Windowed mode resolution**: Change `+set r_mode 4` (800×600) to `6` (1024×768) or `8` (1280×1024) in `scripts/run_quake3_kafka.sh`.

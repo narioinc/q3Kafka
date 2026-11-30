@@ -205,7 +205,7 @@ static cvarTable_t		gameCvarTable[] = {
 
 	{ &g_rankings, "g_rankings", "0", 0, 0, qfalse},
 
-	{ &g_kafkaConfigFile, "g_kafkaConfigFile", "kafkaq3/kafka.conf", CVAR_ARCHIVE, 0, qfalse },
+	{ &g_kafkaConfigFile, "g_kafkaConfigFile", "q3kafka/kafka.conf", CVAR_ARCHIVE, 0, qfalse },
 	{ &g_kafkaEnabled, "g_kafkaEnabled", "1", CVAR_ARCHIVE, 0, qfalse },
 	{ &g_kafkaBroker, "g_kafkaBroker", "127.0.0.1:9092", CVAR_ARCHIVE, 0, qfalse },
 	{ &g_kafkaSecurityProtocol, "g_kafkaSecurityProtocol", "PLAINTEXT", CVAR_ARCHIVE, 0, qfalse },

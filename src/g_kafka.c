@@ -2,7 +2,7 @@
  * g_kafka.c - Quake III Arena in-game death & item pickup telemetry collector & Kafka publisher.
  *
  * Supports loading connectivity, SSL/TLS, and per-message-type topic configuration
- * from an external key=value config file (default: kafkaq3/kafka.conf, configurable
+ * from an external key=value config file (default: q3kafka/kafka.conf, configurable
  * via g_kafkaConfigFile) as well as Quake 3 CVars.
  */
 
