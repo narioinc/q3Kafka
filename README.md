@@ -5,6 +5,13 @@
 <h1 align="center">q3kafka — Quake III Arena Kafka Telemetry &amp; Bot-Spawn Mod</h1>
 
 <p align="center">
+  <a href="https://narioinc.github.io/q3Kafka/"><strong>Documentation (GitHub Pages)</strong></a> ·
+  <a href="https://github.com/narioinc/q3Kafka/releases/latest"><strong>Download Release Bundles</strong></a> ·
+  <a href="https://narioinc.github.io/q3Kafka/docs/installation"><strong>Install Guide</strong></a> ·
+  <a href="https://narioinc.github.io/q3Kafka/docs/configuration"><strong>Configuration</strong></a>
+</p>
+
+<p align="center">
   <img src="assets/q3kafka-hero.svg" alt="q3kafka — Quake III Arena Kafka Telemetry &amp; Bot-Spawn Mod" width="100%" />
 </p>
 
