@@ -17,7 +17,8 @@ GAME_SRCS := \
 	g_kafka.c kafka_wire.c
 
 GAME_SRCS_FULL := $(addprefix $(GAME_DIR)/,$(GAME_SRCS))
-COMMON_CFLAGS := -shared -O2 -fno-aggressive-loop-optimizations -DNDEBUG -DBOTLIB -DKAFKA_USE_MBEDTLS -Wno-unused-result -Wno-format-overflow
+COMMON_CFLAGS := -shared -O2 -DNDEBUG -DBOTLIB -DKAFKA_USE_MBEDTLS -Wno-unused-result
+GCC_CFLAGS := $(COMMON_CFLAGS) -fno-aggressive-loop-optimizations -Wno-format-overflow
 
 .PHONY: all builder sync-src stage-meta \
 	dll win-x86 win-x86_64 linux-x86_64 linux-arm64 macos-arm64 build-all-docker \
@@ -43,7 +44,7 @@ stage-meta:
 dll: win-x86
 win-x86: sync-src stage-meta
 	docker run --rm -v "$(CURDIR):/work" -u "$$(id -u):$$(id -g)" q3-mingw-builder \
-		i686-w64-mingw32-gcc $(COMMON_CFLAGS) -DWIN32 -D_WINDOWS \
+		i686-w64-mingw32-gcc $(GCC_CFLAGS) -DWIN32 -D_WINDOWS \
 		-I$(GAME_DIR) -I/opt/mbedtls-win32/include \
 		$(GAME_SRCS_FULL) $(GAME_DIR)/game.def \
 		-o $(MOD_OUT)/qagamex86.dll \
@@ -54,7 +55,7 @@ win-x86: sync-src stage-meta
 # --- Windows x86_64 (amd64) — 64-bit Windows ioquake3 ---
 win-x86_64: sync-src stage-meta
 	docker run --rm -v "$(CURDIR):/work" -u "$$(id -u):$$(id -g)" q3-mingw-builder \
-		x86_64-w64-mingw32-gcc $(COMMON_CFLAGS) -DWIN32 -D_WINDOWS \
+		x86_64-w64-mingw32-gcc $(GCC_CFLAGS) -DWIN32 -D_WINDOWS \
 		-I$(GAME_DIR) -I/opt/mbedtls-win64/include \
 		$(GAME_SRCS_FULL) $(GAME_DIR)/game.def \
 		-o $(MOD_OUT)/qagamex86_64.dll \
@@ -65,7 +66,7 @@ win-x86_64: sync-src stage-meta
 # --- Linux x86_64 (amd64) — Native Linux ioquake3, Steam Deck, Docker ioq3ded ---
 linux-x86_64: sync-src stage-meta
 	docker run --rm -v "$(CURDIR):/work" -u "$$(id -u):$$(id -g)" q3-mingw-builder \
-		gcc $(COMMON_CFLAGS) -fPIC \
+		gcc $(GCC_CFLAGS) -fPIC \
 		-I$(GAME_DIR) -I/opt/mbedtls-linux-x86_64/include \
 		$(GAME_SRCS_FULL) \
 		-o $(MOD_OUT)/qagamex86_64.so \
@@ -75,7 +76,7 @@ linux-x86_64: sync-src stage-meta
 # --- Linux ARM64 (aarch64) — Raspberry Pi 4/5 & ARM64 Linux ioquake3/ioq3ded ---
 linux-arm64: sync-src stage-meta
 	docker run --rm -v "$(CURDIR):/work" -u "$$(id -u):$$(id -g)" q3-mingw-builder \
-		aarch64-linux-gnu-gcc $(COMMON_CFLAGS) -fPIC \
+		aarch64-linux-gnu-gcc $(GCC_CFLAGS) -fPIC \
 		-I$(GAME_DIR) -I/opt/mbedtls-linux-arm64/include \
 		$(GAME_SRCS_FULL) \
 		-o $(MOD_OUT)/qagameaarch64.so \
@@ -86,6 +87,7 @@ linux-arm64: sync-src stage-meta
 MBEDTLS_MACOS_PREFIX ?= /tmp/mbedtls-macos-arm64
 macos-arm64: sync-src stage-meta
 	clang -arch arm64 $(COMMON_CFLAGS) -fPIC -dynamiclib \
+		-Wno-deprecated-declarations -Wno-return-type \
 		-I$(GAME_DIR) -I$(MBEDTLS_MACOS_PREFIX)/include \
 		$(GAME_SRCS_FULL) \
 		-o $(MOD_OUT)/qagamearm64.dylib \
@@ -101,7 +103,7 @@ build-all-docker: win-x86 win-x86_64 linux-x86_64 linux-arm64
 define MAKE_BUNDLE
 	rm -f $(DIST_DIR)/$(1).zip $(DIST_DIR)/$(1).zip.sha256
 	(cd $(BUILD_DIR) && zip -r dist/$(1).zip q3kafka/$(2) q3kafka/kafka.conf q3kafka/kafka.cfg q3kafka/description.txt q3kafka/README.md)
-	(cd $(DIST_DIR) && sha256sum $(1).zip > $(1).zip.sha256)
+	(cd $(DIST_DIR) && (command -v sha256sum >/dev/null 2>&1 && sha256sum $(1).zip || shasum -a 256 $(1).zip) > $(1).zip.sha256)
 	@echo "Created release bundle: $(DIST_DIR)/$(1).zip"
 endef
 

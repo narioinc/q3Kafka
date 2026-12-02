@@ -91,10 +91,12 @@ jobs:
           tar -xjf mbedtls.tar.bz2
           cd mbedtls-3.6.2
           cmake -S . -B build-macos \
+            -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
             -DCMAKE_OSX_ARCHITECTURES=arm64 \
             -DCMAKE_C_FLAGS="-O2 -fPIC" \
             -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
             -DCMAKE_INSTALL_PREFIX=/tmp/mbedtls-macos-arm64 \
+            -DMBEDTLS_FATAL_WARNINGS=OFF \
             -DENABLE_TESTING=OFF -DENABLE_PROGRAMS=OFF \
             -DUSE_STATIC_MBEDTLS_LIBRARY=ON -DUSE_SHARED_MBEDTLS_LIBRARY=OFF
           cmake --build build-macos -j"$(sysctl -n hw.ncpu)"
