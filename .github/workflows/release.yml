@@ -127,21 +127,25 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Download all platform artifacts
+      - name: Download Windows & Linux artifacts
         uses: actions/download-artifact@v4
         with:
-          path: downloaded
+          name: dist-linux-windows
+          path: downloaded/linux-windows
+
+      - name: Download macOS arm64 artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: dist-macos-arm64
+          path: downloaded/macos-arm64
 
       - name: Assemble universal bundle (all 5 architectures)
         run: |
           mkdir -p release_out stage/q3kafka
-          cp downloaded/dist-linux-windows/build/dist/* release_out/
-          cp downloaded/dist-macos-arm64/build/dist/* release_out/
-
-          # Copy all 5 native binaries + config + README into universal zip
-          cp downloaded/dist-linux-windows/build/q3kafka/* stage/q3kafka/
-          cp downloaded/dist-macos-arm64/build/q3kafka/qagamearm64.dylib stage/q3kafka/
+          find downloaded -type f \( -name '*.zip' -o -name '*.zip.sha256' \) -exec cp {} release_out/ \;
+          find downloaded -type f \( -name 'qagame*.dll' -o -name 'qagame*.so' -o -name 'qagame*.dylib' \) -exec cp {} stage/q3kafka/ \;
           cp mod/q3kafka/kafka.conf mod/q3kafka/kafka.cfg mod/q3kafka/description.txt README.md stage/q3kafka/
+          ls -lh stage/q3kafka/
 
           (cd stage && zip -r ../release_out/q3kafka-universal.zip q3kafka/)
           (cd release_out && sha256sum q3kafka-universal.zip > q3kafka-universal.zip.sha256)
