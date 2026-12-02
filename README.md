@@ -10,7 +10,7 @@
 
 A native Quake III Arena (Point Release 1.32) game module (`qagamex86.dll`) that streams real-time in-game combat and item telemetry directly to **Apache Kafka** over **PLAINTEXT** or **SSL/TLS** (including custom CA verification and mutual TLS), and optionally consumes a `spawn` topic to dynamically spawn named bots.
 
-> Full interactive documentation is available in the Docusaurus site under [`docs/`](docs/).
+> Full interactive documentation is live at **[narioinc.github.io/q3Kafka](https://narioinc.github.io/q3Kafka/)** (source in [`docs/`](docs/)).
 
 ---
 
