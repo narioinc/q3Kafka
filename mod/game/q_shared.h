@@ -82,12 +82,22 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 #include <math.h>
 #include <stdio.h>
 #include <stdarg.h>
+#include <stddef.h>
+#include <stdint.h>
 #include <string.h>
 #include <stdlib.h>
 #include <time.h>
 #include <ctype.h>
 #include <limits.h>
 
+#endif
+
+#if defined(_WIN32)
+#define Q_EXPORT __declspec(dllexport)
+#elif defined(__GNUC__) || defined(__clang__)
+#define Q_EXPORT __attribute__((visibility("default")))
+#else
+#define Q_EXPORT
 #endif
 
 #ifdef _WIN32
@@ -162,6 +172,33 @@ static ID_INLINE float BigFloat(const float *l) { return FloatSwap(l); }
 #endif
 
 //======================= MAC OS X DEFINES =====================
+
+#if defined(__APPLE__) && !defined(MACOS_X)
+
+#define MAC_STATIC
+#define __cdecl
+#define __declspec(x)
+#define stricmp strcasecmp
+#define ID_INLINE inline
+
+#ifdef __aarch64__
+#define CPUSTRING	"MacOSX-arm64"
+#elif defined __x86_64__
+#define CPUSTRING	"MacOSX-x86_64"
+#else
+#define CPUSTRING	"MacOSX-other"
+#endif
+
+#define	PATH_SEP	'/'
+
+static inline short BigShort(short l) { return ShortSwap(l); }
+#define LittleShort
+static inline int BigLong(int l) { return LongSwap(l); }
+#define LittleLong
+static inline float BigFloat(const float *l) { return FloatSwap(l); }
+#define LittleFloat
+
+#endif
 
 #if defined(MACOS_X)
 

@@ -5,31 +5,47 @@ title: Installation
 
 # Installation
 
-You can install **`q3kafka`** either by downloading the pre-built **Windows x86 release bundle** (recommended — no compiler required) or by building from source with Docker and `make`.
+You can install **`q3kafka`** either by downloading a pre-built **release bundle** (recommended — no compiler required) or by building from source with Docker and `make`.
 
-## Option 1: Install from Pre-Built x86 Release Bundle (Recommended)
+## Supported Engines & Architectures
 
-Every commit to `main` automatically builds and publishes a ready-to-use x86 bundle (`q3kafka-win-x86.zip`) via GitHub Actions.
+Every commit to `main` automatically builds and publishes zero-dependency release bundles (with statically linked mbedTLS 3.6.2) via GitHub Actions:
 
-1. Download **`q3kafka-win-x86.zip`** (and optionally `q3kafka-win-x86.zip.sha256`) from the [GitHub Releases](https://github.com/narioinc/q3Kafka/releases/latest) page.
+| Release Bundle | Engine & Platform | Binary Included |
+|---|---|---|
+| **`q3kafka-universal.zip`** | **All platforms below in one archive** | All 5 binaries |
+| `q3kafka-win-x86.zip` | Vanilla Quake III Arena 1.32 (Windows & Linux Proton/Wine) & 32-bit `ioquake3` | `qagamex86.dll` |
+| `q3kafka-win-x86_64.zip` | 64-bit Windows `ioquake3` | `qagamex86_64.dll` |
+| `q3kafka-linux-x86_64.zip` | 64-bit Linux `ioquake3`, Steam Deck, Docker `ioq3ded` | `qagamex86_64.so` |
+| `q3kafka-linux-arm64.zip` | ARM64 Linux `ioquake3` (Raspberry Pi 4/5, AWS Graviton / ARM servers) | `qagameaarch64.so` |
+| `q3kafka-macos-arm64.zip` | macOS Apple Silicon (M1/M2/M3/M4) `ioquake3` | `qagamearm64.dylib` |
+
+## Option 1: Install from Pre-Built Release Bundle (Recommended)
+
+1. Download your platform zip (or **`q3kafka-universal.zip`**) from the [GitHub Releases](https://github.com/narioinc/q3Kafka/releases/latest) page.
 2. *(Optional)* Verify the checksum:
    ```bash
-   sha256sum -c q3kafka-win-x86.zip.sha256
+   sha256sum -c q3kafka-universal.zip.sha256
    ```
-3. Extract `q3kafka-win-x86.zip` directly into your existing **`Quake 3 Arena/`** installation directory:
-   - **Linux (Steam)**: `/home/<user>/.steam/debian-installation/steamapps/common/Quake 3 Arena/`
-   - **Windows (Steam)**: `C:\Program Files (x86)\Steam\steamapps\common\Quake 3 Arena\`
+3. Extract the zip directly into your existing **`Quake 3 Arena/`** or **`ioquake3/`** installation directory:
+   - **Linux Steam (Vanilla Q3A)**: `/home/<user>/.steam/debian-installation/steamapps/common/Quake 3 Arena/`
+   - **Linux `ioquake3` (user dir)**: `~/.q3a/` (or `/usr/lib/ioquake3/`)
+   - **Windows Steam / `ioquake3`**: `C:\Program Files (x86)\Steam\steamapps\common\Quake 3 Arena\` (or your `ioquake3` install folder)
+   - **macOS `ioquake3`**: `~/Library/Application Support/Quake3/`
 
    This creates a self-contained `q3kafka/` subfolder without modifying `baseq3/`:
    ```text
-   Quake 3 Arena/
-   ├── quake3.exe
+   Quake 3 Arena/  (or ioquake3/)
    ├── baseq3/
    └── q3kafka/
-       ├── qagamex86.dll      # Native x86 PE32 mod with statically linked mbedTLS 3.6.2
-       ├── kafka.conf         # External Kafka connectivity & topic configuration
-       ├── kafka.cfg          # Optional Quake 3 CVar config
-       ├── description.txt    # Mod title in Quake 3's Mods menu
+       ├── qagamex86.dll          # Vanilla Q3A 1.32 / Win32
+       ├── qagamex86_64.dll       # Win64 ioquake3 (if universal or win-x86_64)
+       ├── qagamex86_64.so        # Linux x86_64 ioquake3
+       ├── qagameaarch64.so       # Linux ARM64 ioquake3
+       ├── qagamearm64.dylib      # macOS Apple Silicon ioquake3
+       ├── kafka.conf             # External Kafka connectivity & topic config
+       ├── kafka.cfg              # Optional Quake 3 CVar config
+       ├── description.txt        # Mod title in Mods menu
        └── README.md
    ```
 4. Proceed to [Configuration](./configuration) to set your Kafka broker, security protocol, and topics.
@@ -40,7 +56,7 @@ Every commit to `main` automatically builds and publishes a ready-to-use x86 bun
 
 ### Prerequisites
 
-- **Docker** (used to cross-compile `qagamex86.dll` for `i686-w64-mingw32` with static mbedTLS 3.6.2)
+- **Docker** (cross-compiles Windows `x86`/`x86_64` and Linux `x86_64`/`arm64` with static mbedTLS 3.6.2)
 - **`make`** and **`git`**
 
 ### Steps
@@ -49,13 +65,17 @@ Every commit to `main` automatically builds and publishes a ready-to-use x86 bun
 git clone https://github.com/narioinc/q3Kafka.git
 cd q3Kafka
 
-# 1. Build the reproducible MinGW + mbedTLS 3.6.2 Docker image (one-time)
+# 1. Build the multi-arch cross-compiler + mbedTLS 3.6.2 Docker image (one-time)
 make builder
 
-# 2. Compile build/q3kafka/qagamex86.dll and package build/dist/q3kafka-win-x86.zip
-make bundle
+# 2. Build a specific target or all Docker targets:
+make bundle-win-x86         # Vanilla Q3A 1.32 (qagamex86.dll)
+make bundle-win-x86_64      # Windows 64-bit ioquake3 (qagamex86_64.dll)
+make bundle-linux-x86_64    # Linux 64-bit ioquake3 (qagamex86_64.so)
+make bundle-linux-arm64     # Linux ARM64 ioquake3 (qagameaarch64.so)
+make bundle-all-docker      # All 4 above
 
-# 3. Install directly into your existing Quake 3 Arena directory
+# 3. Install vanilla x86 DLL into your Quake 3 Arena directory:
 make install Q3_DIR="/path/to/Quake 3 Arena"
 ```
 

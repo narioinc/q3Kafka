@@ -71,35 +71,44 @@ Quake III Arena's built-in `games.log` only writes minimal text lines and requir
 
 ---
 
-## 4. Installing from a Pre-Built Release Bundle (Recommended — x86)
+## 4. Installing from a Pre-Built Release Bundle (Recommended)
 
-Every commit to `main` automatically builds and publishes a ready-to-use **Windows x86 (`i386`)** release bundle via GitHub Actions ([`.github/workflows/release.yml`](.github/workflows/release.yml)) — no compiler or Docker required.
+Every commit to `main` automatically builds and publishes zero-dependency release bundles (statically linked with mbedTLS 3.6.2) for both **vanilla Quake III Arena 1.32** and **`ioquake3`** via GitHub Actions ([`.github/workflows/release.yml`](.github/workflows/release.yml)):
 
-1. Download **`q3kafka-win-x86.zip`** from the [GitHub Releases](https://github.com/narioinc/q3Kafka/releases/latest) page (optional: verify integrity with `q3kafka-win-x86.zip.sha256`).
-2. Extract the zip directly into your existing `Quake 3 Arena/` directory. This creates `Quake 3 Arena/q3kafka/` containing:
-   - `qagamex86.dll` (x86 PE32 DLL with statically linked mbedTLS 3.6.2)
-   - `kafka.conf` (external connectivity & topic configuration)
-   - `kafka.cfg`, `description.txt`, `README.md`
-3. Edit `Quake 3 Arena/q3kafka/kafka.conf` with your Kafka broker, protocol (`PLAINTEXT` or `SSL`), and topics (see Section 6).
-4. Launch Quake III Arena with `+set fs_game q3kafka +set sv_pure 0 +set vm_game 0 +set sv_maxclients 16` (see Section 7).
+| Release Bundle | Target Engine & Platform | Binary |
+|---|---|---|
+| **`q3kafka-universal.zip`** | **All platforms below in one zip** | All 5 binaries |
+| `q3kafka-win-x86.zip` | Vanilla Quake III Arena 1.32 (Windows & Linux Proton/Wine) & 32-bit `ioquake3` | `qagamex86.dll` |
+| `q3kafka-win-x86_64.zip` | 64-bit Windows `ioquake3` | `qagamex86_64.dll` |
+| `q3kafka-linux-x86_64.zip` | 64-bit Linux `ioquake3`, Steam Deck, Docker `ioq3ded` | `qagamex86_64.so` |
+| `q3kafka-linux-arm64.zip` | ARM64 Linux `ioquake3` (Raspberry Pi 4/5, ARM cloud servers) | `qagameaarch64.so` |
+| `q3kafka-macos-arm64.zip` | macOS Apple Silicon (M1–M4) `ioquake3` | `qagamearm64.dylib` |
+
+1. Download your platform zip (or **`q3kafka-universal.zip`**) from [GitHub Releases](https://github.com/narioinc/q3Kafka/releases/latest).
+2. Extract it directly into your existing `Quake 3 Arena/` or `ioquake3/` directory (creates `q3kafka/`).
+3. Edit `q3kafka/kafka.conf` with your Kafka broker, protocol (`PLAINTEXT` or `SSL`), and topics (see Section 6).
+4. Launch with `+set fs_game q3kafka +set sv_pure 0 +set vm_game 0 +set sv_maxclients 16` (see Section 7).
 
 ---
 
 ## 5. Building from Source (Optional)
 
-### Step 1: Build the Cross-Compiler Image (one-time)
+### Step 1: Build the Multi-Arch Cross-Compiler Image (one-time)
 
 ```bash
 make builder
 ```
 
-This builds the `q3-mingw-builder` Docker image containing `gcc-mingw-w64-i686` and statically compiled `mbedTLS 3.6.2` libraries for both Windows (`i686`) and Linux (`x86_64`).
+This builds `q3-mingw-builder` with `i686-w64-mingw32-gcc`, `x86_64-w64-mingw32-gcc`, `gcc` (`x86_64`), `aarch64-linux-gnu-gcc`, and static `mbedTLS 3.6.2` for all 4 targets.
 
-### Step 2: Compile `qagamex86.dll` or Create the Release Bundle
+### Step 2: Compile Binaries & Release Bundles
 
 ```bash
-make dll      # compiles build/q3kafka/qagamex86.dll
-make bundle   # builds build/dist/q3kafka-win-x86.zip + .sha256
+make bundle-win-x86        # Vanilla Q3A 1.32 (qagamex86.dll)
+make bundle-win-x86_64     # Windows x86_64 ioquake3 (qagamex86_64.dll)
+make bundle-linux-x86_64   # Linux x86_64 ioquake3 (qagamex86_64.so)
+make bundle-linux-arm64    # Linux ARM64 ioquake3 (qagameaarch64.so)
+make bundle-all-docker     # Build all 4 bundles above
 ```
 
 Output artifacts are placed in `build/q3kafka/`:

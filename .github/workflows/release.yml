@@ -1,4 +1,4 @@
-name: Build & Release x86 Bundle
+name: Build & Release Multi-Arch Bundles
 
 on:
   push:
@@ -10,9 +10,9 @@ permissions:
   contents: write
 
 jobs:
-  build-and-release:
+  build-linux-and-windows:
+    name: Build Windows (x86, x86_64) & Linux (x86_64, arm64)
     runs-on: ubuntu-latest
-
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -20,7 +20,7 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
-      - name: Build MinGW + mbedTLS x86 builder image (cached)
+      - name: Build multi-arch cross-compiler + mbedTLS image (cached)
         uses: docker/build-push-action@v6
         with:
           context: .
@@ -30,29 +30,122 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-      - name: Build x86 qagamex86.dll and release bundle
+      - name: Build all Windows & Linux binaries and bundles
         run: |
-          make bundle
-          ls -lh build/dist/
+          make bundle-all-docker
+          ls -lh build/q3kafka/ build/dist/
 
-      - name: Verify PE32 x86 architecture and exports
+      - name: Verify architectures and exported symbols (dllEntry, vmMain)
         run: |
           file build/q3kafka/qagamex86.dll | grep -q "PE32 executable.*Intel i386"
-          EXPORTS=$(docker run --rm -v "$PWD:/work" q3-mingw-builder i686-w64-mingw32-objdump -p /work/build/q3kafka/qagamex86.dll)
-          echo "$EXPORTS" | grep -E "DLL Name:|dllEntry|vmMain"
-          echo "$EXPORTS" | grep -q "dllEntry"
-          echo "$EXPORTS" | grep -q "vmMain"
+          file build/q3kafka/qagamex86_64.dll | grep -q "PE32+ executable.*x86-64"
+          file build/q3kafka/qagamex86_64.so | grep -q "ELF 64-bit.*x86-64"
+          file build/q3kafka/qagameaarch64.so | grep -q "ELF 64-bit.*ARM aarch64"
 
-      - name: Upload workflow artifact
+          docker run --rm -v "$PWD:/work" q3-mingw-builder bash -c '
+            set -e
+            i686-w64-mingw32-objdump -p /work/build/q3kafka/qagamex86.dll | grep -q "dllEntry"
+            i686-w64-mingw32-objdump -p /work/build/q3kafka/qagamex86.dll | grep -q "vmMain"
+            x86_64-w64-mingw32-objdump -p /work/build/q3kafka/qagamex86_64.dll | grep -q "dllEntry"
+            x86_64-w64-mingw32-objdump -p /work/build/q3kafka/qagamex86_64.dll | grep -q "vmMain"
+            nm -D /work/build/q3kafka/qagamex86_64.so | grep -q " T dllEntry"
+            nm -D /work/build/q3kafka/qagamex86_64.so | grep -q " T vmMain"
+            aarch64-linux-gnu-nm -D /work/build/q3kafka/qagameaarch64.so | grep -q " T dllEntry"
+            aarch64-linux-gnu-nm -D /work/build/q3kafka/qagameaarch64.so | grep -q " T vmMain"
+            echo "All 4 Windows/Linux binaries verified!"
+          '
+
+      - name: Upload Windows & Linux artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: q3kafka-win-x86
+          name: dist-linux-windows
           path: |
-            build/dist/q3kafka-win-x86.zip
-            build/dist/q3kafka-win-x86.zip.sha256
+            build/q3kafka/qagamex86.dll
+            build/q3kafka/qagamex86_64.dll
+            build/q3kafka/qagamex86_64.so
+            build/q3kafka/qagameaarch64.so
+            build/dist/q3kafka-win-x86.zip*
+            build/dist/q3kafka-win-x86_64.zip*
+            build/dist/q3kafka-linux-x86_64.zip*
+            build/dist/q3kafka-linux-arm64.zip*
+
+  build-macos-arm64:
+    name: Build macOS (arm64 Apple Silicon)
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Cache static mbedTLS 3.6.2 (macOS arm64)
+        id: cache-mbedtls
+        uses: actions/cache@v4
+        with:
+          path: /tmp/mbedtls-macos-arm64
+          key: mbedtls-3.6.2-macos-arm64
+
+      - name: Build static mbedTLS 3.6.2 (macOS arm64)
+        if: steps.cache-mbedtls.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p /tmp/src && cd /tmp/src
+          curl -fsSL "https://github.com/Mbed-TLS/mbedtls/releases/download/mbedtls-3.6.2/mbedtls-3.6.2.tar.bz2" -o mbedtls.tar.bz2
+          tar -xjf mbedtls.tar.bz2
+          cd mbedtls-3.6.2
+          cmake -S . -B build-macos \
+            -DCMAKE_OSX_ARCHITECTURES=arm64 \
+            -DCMAKE_C_FLAGS="-O2 -fPIC" \
+            -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
+            -DCMAKE_INSTALL_PREFIX=/tmp/mbedtls-macos-arm64 \
+            -DENABLE_TESTING=OFF -DENABLE_PROGRAMS=OFF \
+            -DUSE_STATIC_MBEDTLS_LIBRARY=ON -DUSE_SHARED_MBEDTLS_LIBRARY=OFF
+          cmake --build build-macos -j"$(sysctl -n hw.ncpu)"
+          cmake --install build-macos
+
+      - name: Build qagamearm64.dylib and bundle
+        run: |
+          make bundle-macos-arm64 MBEDTLS_MACOS_PREFIX=/tmp/mbedtls-macos-arm64
+          file build/q3kafka/qagamearm64.dylib | grep -q "arm64"
+          nm -gU build/q3kafka/qagamearm64.dylib | grep -q "_dllEntry"
+          nm -gU build/q3kafka/qagamearm64.dylib | grep -q "_vmMain"
+          ls -lh build/dist/
+
+      - name: Upload macOS arm64 artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist-macos-arm64
+          path: |
+            build/q3kafka/qagamearm64.dylib
+            build/dist/q3kafka-macos-arm64.zip*
+
+  release:
+    name: Package Universal Bundle & Publish GitHub Release
+    needs: [build-linux-and-windows, build-macos-arm64]
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download all platform artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: downloaded
+
+      - name: Assemble universal bundle (all 5 architectures)
+        run: |
+          mkdir -p release_out stage/q3kafka
+          cp downloaded/dist-linux-windows/build/dist/* release_out/
+          cp downloaded/dist-macos-arm64/build/dist/* release_out/
+
+          # Copy all 5 native binaries + config + README into universal zip
+          cp downloaded/dist-linux-windows/build/q3kafka/* stage/q3kafka/
+          cp downloaded/dist-macos-arm64/build/q3kafka/qagamearm64.dylib stage/q3kafka/
+          cp mod/q3kafka/kafka.conf mod/q3kafka/kafka.cfg mod/q3kafka/description.txt README.md stage/q3kafka/
+
+          (cd stage && zip -r ../release_out/q3kafka-universal.zip q3kafka/)
+          (cd release_out && sha256sum q3kafka-universal.zip > q3kafka-universal.zip.sha256)
+          ls -lh release_out/
 
       - name: Create GitHub Release for main commit
-        if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -61,26 +154,34 @@ jobs:
           COMMIT_MSG="$(git log -1 --pretty=%s)"
 
           cat > release_notes.md <<EOF
-          ## Quake III Arena Kafka Mod (\`q3kafka\`) — x86 Release Bundle
+          ## \`q3kafka\` — Quake III Arena & ioquake3 Multi-Arch Release
 
           - **Commit**: \`${SHORT_SHA}\` — ${COMMIT_MSG}
-          - **Architecture**: Windows x86 (i386 PE32 \`qagamex86.dll\`, works natively on Windows and under Proton/Wine on Linux)
-          - **TLS**: mbedTLS 3.6.2 statically linked (no external runtime DLLs required)
+          - **TLS**: mbedTLS 3.6.2 statically linked in every binary (zero external runtime DLLs/libs)
+
+          ### Included Release Bundles
+
+          | Bundle | Target Engine & Platform | Binary |
+          |---|---|---|
+          | **\`q3kafka-universal.zip\`** | **All platforms below in one zip** | All 5 binaries |
+          | \`q3kafka-win-x86.zip\` | Vanilla Quake III Arena 1.32 (Windows & Linux Proton/Wine) & 32-bit ioquake3 | \`qagamex86.dll\` |
+          | \`q3kafka-win-x86_64.zip\` | 64-bit Windows \`ioquake3\` | \`qagamex86_64.dll\` |
+          | \`q3kafka-linux-x86_64.zip\` | 64-bit Linux \`ioquake3\` / Steam Deck / Docker \`ioq3ded\` | \`qagamex86_64.so\` |
+          | \`q3kafka-linux-arm64.zip\` | ARM64 Linux \`ioquake3\` / Raspberry Pi 4 & 5 / ARM servers | \`qagameaarch64.so\` |
+          | \`q3kafka-macos-arm64.zip\` | macOS Apple Silicon (M1–M4) \`ioquake3\` | \`qagamearm64.dylib\` |
 
           ### Quick Install
-          1. Download \`q3kafka-win-x86.zip\` below.
-          2. Extract it directly into your existing \`Quake 3 Arena/\` installation directory (creates \`Quake 3 Arena/q3kafka/\`).
-          3. Edit \`Quake 3 Arena/q3kafka/kafka.conf\` with your Kafka broker, protocol (\`PLAINTEXT\` or \`SSL\`), and topics.
-          4. Launch Quake III Arena with:
+          1. Download your platform zip (or \`q3kafka-universal.zip\`) below.
+          2. Extract it into your \`Quake 3 Arena/\` or \`ioquake3/\` directory (creates \`q3kafka/\`).
+          3. Edit \`q3kafka/kafka.conf\` with your Kafka broker, protocol (\`PLAINTEXT\` or \`SSL\`), and topics.
+          4. Launch with:
              \`\`\`text
              +set fs_game q3kafka +set sv_pure 0 +set vm_game 0 +set sv_maxclients 16
              \`\`\`
           EOF
 
-          gh release create "$TAG" \
-            build/dist/q3kafka-win-x86.zip \
-            build/dist/q3kafka-win-x86.zip.sha256 \
+          gh release create "$TAG" release_out/* \
             --target "$GITHUB_SHA" \
-            --title "q3kafka x86 (${TAG})" \
+            --title "q3kafka (${TAG})" \
             --notes-file release_notes.md \
             --latest

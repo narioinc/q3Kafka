@@ -43,11 +43,29 @@ Use the helper script to launch Quake III Arena in windowed mode:
 KAFKA_CONFIG="Z:/path/to/custom-kafka.conf" ./scripts/run_quake3_kafka.sh q3dm17
 ```
 
-### Windows (Native `quake3.exe`)
+### Windows (Native `quake3.exe` or 64-bit `ioquake3.x86_64.exe`)
 
 ```batch
 cd "C:\Program Files (x86)\Steam\steamapps\common\Quake 3 Arena"
 quake3.exe +set fs_game q3kafka +set sv_pure 0 +set vm_game 0 +set sv_maxclients 16 +set r_fullscreen 0 +set g_kafkaConfigFile q3kafka/kafka.conf +map q3dm17 +addbot sarge 2 +addbot visor 2
+```
+
+### Linux Native `ioquake3` / `ioq3ded` (x86_64 & ARM64 / Raspberry Pi)
+
+```bash
+# Client (windowed):
+ioquake3 +set fs_game q3kafka +set sv_pure 0 +set vm_game 0 +set sv_maxclients 16 +set r_fullscreen 0 +set g_kafkaConfigFile ~/.q3a/q3kafka/kafka.conf +map q3dm17
+
+# Dedicated server (headless, e.g. Docker or ARM64 server):
+ioq3ded +set fs_game q3kafka +set sv_pure 0 +set vm_game 0 +set sv_maxclients 16 +set g_kafkaConfigFile /path/to/q3kafka/kafka.conf +map q3dm17
+```
+
+### macOS Apple Silicon (`ioquake3` arm64)
+
+```bash
+/Applications/ioquake3/ioquake3.app/Contents/MacOS/ioquake3 \
+  +set fs_game q3kafka +set sv_pure 0 +set vm_game 0 +set sv_maxclients 16 \
+  +set r_fullscreen 0 +set g_kafkaConfigFile "$HOME/Library/Application Support/Quake3/q3kafka/kafka.conf" +map q3dm17
 ```
 
 ### Steam Launch Options
