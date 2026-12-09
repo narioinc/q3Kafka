@@ -1,0 +1,52 @@
+name: Quality Gates
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+jobs:
+  quality-gates:
+    name: Quality Gates (C Lint, Scripts, Naming, Docs)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: C strict compile check (kafka_wire + unit test)
+        run: |
+          gcc -Wall -Wextra -Werror -Wno-stringop-truncation -O2 \
+            src/kafka_wire.c tests/test_kafka_wire.c -lpthread -o /tmp/test_kafka_wire_check
+          rm -f /tmp/test_kafka_wire_check
+
+      - name: Shell script syntax check
+        run: |
+          for f in scripts/*.sh; do
+            echo "Checking $f"
+            bash -n "$f"
+          done
+
+      - name: Project naming consistency check (q3kafka)
+        run: |
+          if grep -rn "kafkaq3" . --exclude-dir=.git --exclude-dir=docs/node_modules --exclude-dir=docs/build --exclude-dir=build --exclude=".github/workflows/quality-gates.yml"; then
+            echo "ERROR: Found legacy 'kafkaq3' reference!"
+            exit 1
+          fi
+          echo "Naming check passed (0 legacy references)."
+
+      - name: Setup Node.js for Docs check
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: docs/package-lock.json
+
+      - name: Docusaurus build & broken-link check
+        working-directory: docs
+        run: |
+          npm ci
+          npm run build

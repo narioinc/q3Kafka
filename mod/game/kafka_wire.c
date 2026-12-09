@@ -492,6 +492,11 @@ static int kconn_open(
         return 0;
     }
 #else
+    (void)ssl_ca_file;
+    (void)ssl_cert_file;
+    (void)ssl_key_file;
+    (void)ssl_key_password;
+    (void)ssl_insecure;
     if (err_buf && err_sz) {
         snprintf(err_buf, err_sz, "SSL requested but binary was compiled without mbedTLS support");
     }

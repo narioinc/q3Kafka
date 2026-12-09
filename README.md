@@ -5,6 +5,13 @@
 <h1 align="center">q3kafka — Quake III Arena Kafka Telemetry &amp; Bot-Spawn Mod</h1>
 
 <p align="center">
+  <a href="https://github.com/narioinc/q3Kafka/actions/workflows/release.yml"><img src="https://github.com/narioinc/q3Kafka/actions/workflows/release.yml/badge.svg" alt="Build &amp; Release" /></a>
+  <a href="https://github.com/narioinc/q3Kafka/actions/workflows/quality-gates.yml"><img src="https://github.com/narioinc/q3Kafka/actions/workflows/quality-gates.yml/badge.svg" alt="Quality Gates" /></a>
+  <a href="https://github.com/narioinc/q3Kafka/releases/latest"><img src="https://img.shields.io/github/v/release/narioinc/q3Kafka?label=release&amp;color=ff6b35" alt="Latest Release" /></a>
+  <a href="https://github.com/narioinc/q3Kafka/actions/workflows/docs-pages.yml"><img src="https://github.com/narioinc/q3Kafka/actions/workflows/docs-pages.yml/badge.svg" alt="Docs Pages" /></a>
+</p>
+
+<p align="center">
   <a href="https://narioinc.github.io/q3Kafka/"><strong>Documentation (GitHub Pages)</strong></a> ·
   <a href="https://github.com/narioinc/q3Kafka/releases/latest"><strong>Download Release Bundles</strong></a> ·
   <a href="https://narioinc.github.io/q3Kafka/docs/installation"><strong>Install Guide</strong></a> ·
