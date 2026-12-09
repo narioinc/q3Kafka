@@ -21,6 +21,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 */
 //
 #include "g_local.h"
+#include "g_kafka.h"
 
 #include "../../ui/menudef.h"			// for the voice chats
 
@@ -878,6 +879,8 @@ void G_Say( gentity_t *ent, gentity_t *target, int mode, const char *chatText ) 
 	}
 
 	Q_strncpyz( text, chatText, sizeof(text) );
+
+	G_Kafka_RecordChat( ent, target, mode, text );
 
 	if ( target ) {
 		G_SayTo( ent, target, mode, color, name, text );

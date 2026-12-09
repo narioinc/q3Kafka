@@ -159,3 +159,94 @@ Published whenever any player or bot picks up a weapon, ammo, health, armor, pow
   }
 }
 ```
+
+## Match Lifecycle & Scoreboard (`event_category: "match"`)
+
+Published to `topic.matches` (default `quake3-matches`) on map start (`match_start`) and intermission (`match_end`):
+
+```json
+{
+  "schema_version": 1,
+  "event_category": "match",
+  "match_id": "1796790255120",
+  "event_seq": 2,
+  "event_type": "match_end",
+  "timestamp_utc": "2026-12-09T04:29:15.120Z",
+  "timestamp_ms": 1796790555120,
+  "match_duration_ms": 300000,
+  "map": { "name": "q3ctf1", "title": "Dueling Keeps" },
+  "game": {
+    "gametype_id": 4,
+    "gametype": "Capture the Flag",
+    "fraglimit": 0,
+    "timelimit": 0,
+    "capturelimit": 8,
+    "team_scores": { "red": 8, "blue": 5 }
+  },
+  "scoreboard": [
+    {
+      "rank": 1,
+      "client_num": 0,
+      "name": "UnnamedPlayer",
+      "is_bot": false,
+      "team": "red",
+      "score": 42,
+      "deaths": 7,
+      "accuracy_pct": 38,
+      "captures": 5,
+      "impressive": 2,
+      "excellent": 1,
+      "gauntlet": 0
+    }
+  ]
+}
+```
+
+## CTF & Team Objectives (`event_category: "objective"`)
+
+Published to `topic.objectives` (default `quake3-objectives`) for `flag_taken`, `flag_captured`, `flag_returned`, and `flag_auto_returned`:
+
+```json
+{
+  "schema_version": 1,
+  "event_category": "objective",
+  "match_id": "1796790255120",
+  "event_seq": 3,
+  "event_type": "flag_captured",
+  "player_involved": true,
+  "timestamp_utc": "2026-12-09T04:26:12.400Z",
+  "timestamp_ms": 1796790372400,
+  "match_time_ms": 117280,
+  "map": { "name": "q3ctf1", "title": "Dueling Keeps" },
+  "game": { "gametype_id": 4, "gametype": "Capture the Flag", "team_scores": { "red": 1, "blue": 0 } },
+  "objective": { "type": "flag_captured", "flag_team": "blue", "position": { "x": -1024.0, "y": 0.0, "z": 128.0 } },
+  "actor": { "client_num": 0, "name": "UnnamedPlayer", "is_bot": false, "team": "red", "score": 15, "captures": 1, "health": 82, "armor": 50 }
+}
+```
+
+## Player Sessions & Chat (`event_category: "session"`)
+
+Published to `topic.sessions` (default `quake3-sessions`) for `client_join`, `client_disconnect`, and `client_chat`:
+
+```json
+{
+  "schema_version": 1,
+  "event_category": "session",
+  "match_id": "1796790255120",
+  "event_seq": 10,
+  "event_type": "client_chat",
+  "player_involved": true,
+  "timestamp_utc": "2026-12-09T04:24:18.105Z",
+  "timestamp_ms": 1796790258105,
+  "server_time_ms": 4850,
+  "map": { "name": "q3ctf1" },
+  "chat": {
+    "mode": "all",
+    "sender_client_num": 4,
+    "sender": "UnnamedPlayer",
+    "is_bot": false,
+    "recipient": "",
+    "message": "Hello Kafka Telemetry!"
+  }
+}
+```

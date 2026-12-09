@@ -1038,6 +1038,8 @@ void ClientBegin( int clientNum ) {
 
 	// count current clients and rank for scoreboard
 	CalculateRanks();
+
+	G_Kafka_RecordClientJoin( clientNum );
 }
 
 /*

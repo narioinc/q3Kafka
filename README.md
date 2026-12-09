@@ -5,10 +5,10 @@
 <h1 align="center">q3kafka — Quake III Arena Kafka Telemetry &amp; Bot-Spawn Mod</h1>
 
 <p align="center">
-  <a href="https://github.com/narioinc/q3Kafka/actions/workflows/release.yml"><img src="https://github.com/narioinc/q3Kafka/actions/workflows/release.yml/badge.svg" alt="Build &amp; Release" /></a>
-  <a href="https://github.com/narioinc/q3Kafka/actions/workflows/quality-gates.yml"><img src="https://github.com/narioinc/q3Kafka/actions/workflows/quality-gates.yml/badge.svg" alt="Quality Gates" /></a>
+  <a href="https://github.com/narioinc/q3Kafka/actions/workflows/release.yml"><img src="https://github.com/narioinc/q3Kafka/actions/workflows/release.yml/badge.svg?branch=main" alt="Build &amp; Release" /></a>
+  <a href="https://github.com/narioinc/q3Kafka/actions/workflows/quality-gates.yml"><img src="https://github.com/narioinc/q3Kafka/actions/workflows/quality-gates.yml/badge.svg?branch=main" alt="Quality Gates" /></a>
   <a href="https://github.com/narioinc/q3Kafka/releases/latest"><img src="https://img.shields.io/github/v/release/narioinc/q3Kafka?label=release&amp;color=ff6b35" alt="Latest Release" /></a>
-  <a href="https://github.com/narioinc/q3Kafka/actions/workflows/docs-pages.yml"><img src="https://github.com/narioinc/q3Kafka/actions/workflows/docs-pages.yml/badge.svg" alt="Docs Pages" /></a>
+  <a href="https://github.com/narioinc/q3Kafka/actions/workflows/docs-pages.yml"><img src="https://github.com/narioinc/q3Kafka/actions/workflows/docs-pages.yml/badge.svg?branch=main" alt="Docs Pages" /></a>
 </p>
 
 <p align="center">
@@ -34,6 +34,9 @@ Quake III Arena's built-in `games.log` only writes minimal text lines and requir
 
 - **Deaths stream** (default topic: `quake3-deaths`): Captures every death event — human player kills, human player deaths, suicides, bot-on-bot kills, and world/environmental deaths (lava, falling, void, crush, telefrag). Includes killer & victim identities, bot skill, weapon/means-of-death, splash vs. direct hit, damage dealt, gib status, airborne (airshot) flag, 3D positions & velocity, Euclidean kill distance, remaining killer health/armor, scores, awards, active powerups, map metadata, and match timestamps.
 - **Item Pickups stream** (default topic: `quake3-pickups`): Captures every weapon, ammo, health, armor, powerup, holdable item, and CTF flag pickup by players and bots. Includes before/after health, armor, and ammo values, item category/classname/quantity, dropped vs. map-spawned flag, respawn timer, 3D coordinates, and player state.
+- **Match Lifecycle & Scoreboard stream** (default topic: `quake3-matches`): Publishes `match_start` on map load and `match_end` at intermission with the complete ranked scoreboard (score, deaths, accuracy %, captures, awards, team scores, match duration).
+- **CTF & Team Objectives stream** (default topic: `quake3-objectives`): Publishes `flag_taken`, `flag_captured`, `flag_returned`, and `flag_auto_returned` with actor stats, flag team, 3D position, and updated team scores.
+- **Player Sessions & Chat stream** (default topic: `quake3-sessions`): Publishes `client_join`, `client_disconnect` (with final score, deaths, accuracy %, play time), and `client_chat` (`all`, `team`, `tell` messages).
 - **Per-Message-Type Topic Routing**: Any individual death type (`player_kill`, `player_death`, `player_suicide`, `bot_kill`, `bot_suicide`, `bot_world_death`) or pickup category (`weapon`, `ammo`, `health`, `armor`, `powerup`, `holdable`, `team_flag`) can be routed to its own Kafka topic via an external config file, automatically falling back to the default topic when omitted.
 - **Dynamic Bot Spawning from Kafka (`spawn` topic, optional)**: Optionally consumes a configurable Kafka topic (default: `spawn`) where each message supplies a up-to-16-character bot name and an optional Quake 3 bot type (random bot type if omitted). Enforces a maximum of **8 concurrently active Kafka-spawned bots** — pausing Kafka reads at 8 and only reading/spawning the next queued message when a spawned bot is killed and the count falls below 8.
 

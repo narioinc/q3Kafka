@@ -22,6 +22,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
 //
 
 #include "g_local.h"
+#include "g_kafka.h"
 
 
 typedef struct teamgame_s {
@@ -688,6 +689,7 @@ void Team_DroppedFlagThink(gentity_t *ent) {
 	}
 
 	Team_ReturnFlagSound( Team_ResetFlag( team ), team );
+	G_Kafka_RecordObjective( "flag_auto_returned", NULL, team, ent->r.currentOrigin );
 	// Reset Flag will delete this entity
 }
 
@@ -724,6 +726,7 @@ int Team_TouchOurFlag( gentity_t *ent, gentity_t *other, int team ) {
 		other->client->pers.teamState.lastreturnedflag = level.time;
 		//ResetFlag will remove this entity!  We must return zero
 		Team_ReturnFlagSound(Team_ResetFlag(team), team);
+		G_Kafka_RecordObjective( "flag_returned", other, team, ent->r.currentOrigin );
 		return 0;
 	}
 #ifdef MISSIONPACK
@@ -807,6 +810,8 @@ int Team_TouchOurFlag( gentity_t *ent, gentity_t *other, int team ) {
 
 	CalculateRanks();
 
+	G_Kafka_RecordObjective( "flag_captured", other, OtherTeam(team), ent->r.currentOrigin );
+
 	return 0; // Do not respawn this automatically
 }
 
@@ -844,6 +849,7 @@ int Team_TouchEnemyFlag( gentity_t *ent, gentity_t *other, int team ) {
 	AddScore(other, ent->r.currentOrigin, CTF_FLAG_BONUS);
 	cl->pers.teamState.flagsince = level.time;
 	Team_TakeFlagSound( ent, team );
+	G_Kafka_RecordObjective( "flag_taken", other, team, ent->r.currentOrigin );
 
 	return -1; // Do not respawn this automatically, but do delete it if it was FL_DROPPED
 }

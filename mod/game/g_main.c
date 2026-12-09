@@ -95,8 +95,14 @@ vmCvar_t	g_kafkaClientId;
 vmCvar_t	g_kafkaTimeoutMs;
 vmCvar_t	g_kafkaDeathTopic;
 vmCvar_t	g_kafkaPickupTopic;
+vmCvar_t	g_kafkaMatchTopic;
+vmCvar_t	g_kafkaObjectiveTopic;
+vmCvar_t	g_kafkaSessionTopic;
 vmCvar_t	g_kafkaDeathsEnabled;
 vmCvar_t	g_kafkaPickupsEnabled;
+vmCvar_t	g_kafkaMatchesEnabled;
+vmCvar_t	g_kafkaObjectivesEnabled;
+vmCvar_t	g_kafkaSessionsEnabled;
 vmCvar_t	g_kafkaPlayerOnly;
 vmCvar_t	g_kafkaLogFile;
 vmCvar_t	g_kafkaDebug;
@@ -218,8 +224,14 @@ static cvarTable_t		gameCvarTable[] = {
 	{ &g_kafkaTimeoutMs, "g_kafkaTimeoutMs", "5000", CVAR_ARCHIVE, 0, qfalse },
 	{ &g_kafkaDeathTopic, "g_kafkaDeathTopic", "quake3-deaths", CVAR_ARCHIVE, 0, qfalse },
 	{ &g_kafkaPickupTopic, "g_kafkaPickupTopic", "quake3-pickups", CVAR_ARCHIVE, 0, qfalse },
+	{ &g_kafkaMatchTopic, "g_kafkaMatchTopic", "quake3-matches", CVAR_ARCHIVE, 0, qfalse },
+	{ &g_kafkaObjectiveTopic, "g_kafkaObjectiveTopic", "quake3-objectives", CVAR_ARCHIVE, 0, qfalse },
+	{ &g_kafkaSessionTopic, "g_kafkaSessionTopic", "quake3-sessions", CVAR_ARCHIVE, 0, qfalse },
 	{ &g_kafkaDeathsEnabled, "g_kafkaDeathsEnabled", "1", CVAR_ARCHIVE, 0, qfalse },
 	{ &g_kafkaPickupsEnabled, "g_kafkaPickupsEnabled", "1", CVAR_ARCHIVE, 0, qfalse },
+	{ &g_kafkaMatchesEnabled, "g_kafkaMatchesEnabled", "1", CVAR_ARCHIVE, 0, qfalse },
+	{ &g_kafkaObjectivesEnabled, "g_kafkaObjectivesEnabled", "1", CVAR_ARCHIVE, 0, qfalse },
+	{ &g_kafkaSessionsEnabled, "g_kafkaSessionsEnabled", "1", CVAR_ARCHIVE, 0, qfalse },
 	{ &g_kafkaPlayerOnly, "g_kafkaPlayerOnly", "0", CVAR_ARCHIVE, 0, qfalse },
 	{ &g_kafkaLogFile, "g_kafkaLogFile", "kafka_events.jsonl", CVAR_ARCHIVE, 0, qfalse },
 	{ &g_kafkaDebug, "g_kafkaDebug", "1", CVAR_ARCHIVE, 0, qfalse },
@@ -1059,6 +1071,8 @@ void BeginIntermission( void ) {
 
 	// send the current scoring to all clients
 	SendScoreboardMessageToAllClients();
+
+	G_Kafka_RecordMatchEnd();
 
 }
 

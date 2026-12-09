@@ -124,3 +124,12 @@ Any message type can be routed to its own Kafka topic. If a per-type key is omit
 | Pickup | Powerups | `topic.pickups.powerup` | `topic.pickups` (`quake3-pickups`) |
 | Pickup | Holdables | `topic.pickups.holdable` | `topic.pickups` (`quake3-pickups`) |
 | Pickup | CTF Flags | `topic.pickups.team_flag` | `topic.pickups` (`quake3-pickups`) |
+| Match | Match started | `topic.matches.match_start` | `topic.matches` (`quake3-matches`) |
+| Match | Match ended (final scoreboard) | `topic.matches.match_end` | `topic.matches` (`quake3-matches`) |
+| Objective | Flag grabbed | `topic.objectives.flag_taken` | `topic.objectives` (`quake3-objectives`) |
+| Objective | Flag captured | `topic.objectives.flag_captured` | `topic.objectives` (`quake3-objectives`) |
+| Objective | Flag returned by player | `topic.objectives.flag_returned` | `topic.objectives` (`quake3-objectives`) |
+| Objective | Dropped flag auto-returned | `topic.objectives.flag_auto_returned` | `topic.objectives` (`quake3-objectives`) |
+| Session | Player/bot joined match | `topic.sessions.client_join` | `topic.sessions` (`quake3-sessions`) |
+| Session | Player/bot disconnected | `topic.sessions.client_disconnect` | `topic.sessions` (`quake3-sessions`) |
+| Session | In-game chat (`all`/`team`/`tell`) | `topic.sessions.client_chat` | `topic.sessions` (`quake3-sessions`) |

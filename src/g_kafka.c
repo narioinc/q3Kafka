@@ -38,8 +38,14 @@ extern vmCvar_t g_kafkaTimeoutMs;
 
 extern vmCvar_t g_kafkaDeathTopic;
 extern vmCvar_t g_kafkaPickupTopic;
+extern vmCvar_t g_kafkaMatchTopic;
+extern vmCvar_t g_kafkaObjectiveTopic;
+extern vmCvar_t g_kafkaSessionTopic;
 extern vmCvar_t g_kafkaDeathsEnabled;
 extern vmCvar_t g_kafkaPickupsEnabled;
+extern vmCvar_t g_kafkaMatchesEnabled;
+extern vmCvar_t g_kafkaObjectivesEnabled;
+extern vmCvar_t g_kafkaSessionsEnabled;
 
 extern vmCvar_t g_kafkaPlayerOnly;
 extern vmCvar_t g_kafkaLogFile;
@@ -65,6 +71,9 @@ typedef struct {
 
 	int  deaths_enabled;
 	int  pickups_enabled;
+	int  matches_enabled;
+	int  objectives_enabled;
+	int  sessions_enabled;
 	int  player_only;
 	char log_file[256];
 	int  debug;
@@ -72,6 +81,9 @@ typedef struct {
 	/* Default topics */
 	char topic_deaths[128];
 	char topic_pickups[128];
+	char topic_matches[128];
+	char topic_objectives[128];
+	char topic_sessions[128];
 
 	/* Optional per-death-type topic overrides (empty => fall back to topic_deaths) */
 	char topic_deaths_player_kill[128];
@@ -89,6 +101,21 @@ typedef struct {
 	char topic_pickups_powerup[128];
 	char topic_pickups_holdable[128];
 	char topic_pickups_team_flag[128];
+
+	/* Optional per-match-type overrides */
+	char topic_matches_start[128];
+	char topic_matches_end[128];
+
+	/* Optional per-objective-type overrides */
+	char topic_objectives_flag_taken[128];
+	char topic_objectives_flag_captured[128];
+	char topic_objectives_flag_returned[128];
+	char topic_objectives_flag_auto_returned[128];
+
+	/* Optional per-session-type overrides */
+	char topic_sessions_client_join[128];
+	char topic_sessions_client_disconnect[128];
+	char topic_sessions_client_chat[128];
 
 	/* Dynamic bot spawn consumer settings */
 	int   spawn_enabled;
@@ -117,6 +144,9 @@ static int      s_totalSpawnedBots = 0;
 static int      s_skippedExpiredSpawns = 0;
 static int s_deathSeq = 0;
 static int s_pickupSeq = 0;
+static int s_matchSeq = 0;
+static int s_objectiveSeq = 0;
+static int s_sessionSeq = 0;
 static char s_matchId[64] = {0};
 
 /* ---------- Config file parser (key = value) ---------- */
@@ -165,6 +195,12 @@ static void Kafka_ApplyConfigKV( const char *key, const char *val ) {
 		s_cfg.deaths_enabled = atoi( val );
 	} else if ( Q_stricmp( key, "pickups.enabled" ) == 0 ) {
 		s_cfg.pickups_enabled = atoi( val );
+	} else if ( Q_stricmp( key, "matches.enabled" ) == 0 ) {
+		s_cfg.matches_enabled = atoi( val );
+	} else if ( Q_stricmp( key, "objectives.enabled" ) == 0 ) {
+		s_cfg.objectives_enabled = atoi( val );
+	} else if ( Q_stricmp( key, "sessions.enabled" ) == 0 ) {
+		s_cfg.sessions_enabled = atoi( val );
 	} else if ( Q_stricmp( key, "player.only" ) == 0 ) {
 		s_cfg.player_only = atoi( val );
 	} else if ( Q_stricmp( key, "log.file" ) == 0 ) {
@@ -175,6 +211,30 @@ static void Kafka_ApplyConfigKV( const char *key, const char *val ) {
 		if ( val[0] ) Q_strncpyz( s_cfg.topic_deaths, val, sizeof(s_cfg.topic_deaths) );
 	} else if ( Q_stricmp( key, "topic.pickups" ) == 0 ) {
 		if ( val[0] ) Q_strncpyz( s_cfg.topic_pickups, val, sizeof(s_cfg.topic_pickups) );
+	} else if ( Q_stricmp( key, "topic.matches" ) == 0 ) {
+		if ( val[0] ) Q_strncpyz( s_cfg.topic_matches, val, sizeof(s_cfg.topic_matches) );
+	} else if ( Q_stricmp( key, "topic.objectives" ) == 0 ) {
+		if ( val[0] ) Q_strncpyz( s_cfg.topic_objectives, val, sizeof(s_cfg.topic_objectives) );
+	} else if ( Q_stricmp( key, "topic.sessions" ) == 0 ) {
+		if ( val[0] ) Q_strncpyz( s_cfg.topic_sessions, val, sizeof(s_cfg.topic_sessions) );
+	} else if ( Q_stricmp( key, "topic.matches.match_start" ) == 0 ) {
+		Q_strncpyz( s_cfg.topic_matches_start, val, sizeof(s_cfg.topic_matches_start) );
+	} else if ( Q_stricmp( key, "topic.matches.match_end" ) == 0 ) {
+		Q_strncpyz( s_cfg.topic_matches_end, val, sizeof(s_cfg.topic_matches_end) );
+	} else if ( Q_stricmp( key, "topic.objectives.flag_taken" ) == 0 ) {
+		Q_strncpyz( s_cfg.topic_objectives_flag_taken, val, sizeof(s_cfg.topic_objectives_flag_taken) );
+	} else if ( Q_stricmp( key, "topic.objectives.flag_captured" ) == 0 ) {
+		Q_strncpyz( s_cfg.topic_objectives_flag_captured, val, sizeof(s_cfg.topic_objectives_flag_captured) );
+	} else if ( Q_stricmp( key, "topic.objectives.flag_returned" ) == 0 ) {
+		Q_strncpyz( s_cfg.topic_objectives_flag_returned, val, sizeof(s_cfg.topic_objectives_flag_returned) );
+	} else if ( Q_stricmp( key, "topic.objectives.flag_auto_returned" ) == 0 ) {
+		Q_strncpyz( s_cfg.topic_objectives_flag_auto_returned, val, sizeof(s_cfg.topic_objectives_flag_auto_returned) );
+	} else if ( Q_stricmp( key, "topic.sessions.client_join" ) == 0 ) {
+		Q_strncpyz( s_cfg.topic_sessions_client_join, val, sizeof(s_cfg.topic_sessions_client_join) );
+	} else if ( Q_stricmp( key, "topic.sessions.client_disconnect" ) == 0 ) {
+		Q_strncpyz( s_cfg.topic_sessions_client_disconnect, val, sizeof(s_cfg.topic_sessions_client_disconnect) );
+	} else if ( Q_stricmp( key, "topic.sessions.client_chat" ) == 0 ) {
+		Q_strncpyz( s_cfg.topic_sessions_client_chat, val, sizeof(s_cfg.topic_sessions_client_chat) );
 	} else if ( Q_stricmp( key, "topic.deaths.player_kill" ) == 0 ) {
 		Q_strncpyz( s_cfg.topic_deaths_player_kill, val, sizeof(s_cfg.topic_deaths_player_kill) );
 	} else if ( Q_stricmp( key, "topic.deaths.player_death" ) == 0 ) {
@@ -263,12 +323,18 @@ static void Kafka_LoadConfig( void ) {
 
 	s_cfg.deaths_enabled = g_kafkaDeathsEnabled.integer;
 	s_cfg.pickups_enabled = g_kafkaPickupsEnabled.integer;
+	s_cfg.matches_enabled = g_kafkaMatchesEnabled.integer;
+	s_cfg.objectives_enabled = g_kafkaObjectivesEnabled.integer;
+	s_cfg.sessions_enabled = g_kafkaSessionsEnabled.integer;
 	s_cfg.player_only = g_kafkaPlayerOnly.integer;
 	Q_strncpyz( s_cfg.log_file, g_kafkaLogFile.string, sizeof(s_cfg.log_file) );
 	s_cfg.debug = g_kafkaDebug.integer;
 
 	Q_strncpyz( s_cfg.topic_deaths, g_kafkaDeathTopic.string[0] ? g_kafkaDeathTopic.string : "quake3-deaths", sizeof(s_cfg.topic_deaths) );
 	Q_strncpyz( s_cfg.topic_pickups, g_kafkaPickupTopic.string[0] ? g_kafkaPickupTopic.string : "quake3-pickups", sizeof(s_cfg.topic_pickups) );
+	Q_strncpyz( s_cfg.topic_matches, g_kafkaMatchTopic.string[0] ? g_kafkaMatchTopic.string : "quake3-matches", sizeof(s_cfg.topic_matches) );
+	Q_strncpyz( s_cfg.topic_objectives, g_kafkaObjectiveTopic.string[0] ? g_kafkaObjectiveTopic.string : "quake3-objectives", sizeof(s_cfg.topic_objectives) );
+	Q_strncpyz( s_cfg.topic_sessions, g_kafkaSessionTopic.string[0] ? g_kafkaSessionTopic.string : "quake3-sessions", sizeof(s_cfg.topic_sessions) );
 
 	s_cfg.spawn_enabled = g_kafkaSpawnEnabled.integer;
 	Q_strncpyz( s_cfg.spawn_topic, g_kafkaSpawnTopic.string[0] ? g_kafkaSpawnTopic.string : "spawn", sizeof(s_cfg.spawn_topic) );
@@ -291,6 +357,9 @@ static void Kafka_LoadConfig( void ) {
 	/* Guarantee non-empty fallback topics and enforce spawn cap (1..8) */
 	if ( !s_cfg.topic_deaths[0] ) Q_strncpyz( s_cfg.topic_deaths, "quake3-deaths", sizeof(s_cfg.topic_deaths) );
 	if ( !s_cfg.topic_pickups[0] ) Q_strncpyz( s_cfg.topic_pickups, "quake3-pickups", sizeof(s_cfg.topic_pickups) );
+	if ( !s_cfg.topic_matches[0] ) Q_strncpyz( s_cfg.topic_matches, "quake3-matches", sizeof(s_cfg.topic_matches) );
+	if ( !s_cfg.topic_objectives[0] ) Q_strncpyz( s_cfg.topic_objectives, "quake3-objectives", sizeof(s_cfg.topic_objectives) );
+	if ( !s_cfg.topic_sessions[0] ) Q_strncpyz( s_cfg.topic_sessions, "quake3-sessions", sizeof(s_cfg.topic_sessions) );
 	if ( !s_cfg.spawn_topic[0] ) Q_strncpyz( s_cfg.spawn_topic, "spawn", sizeof(s_cfg.spawn_topic) );
 	if ( s_cfg.spawn_max_bots < 1 ) s_cfg.spawn_max_bots = 1;
 	if ( s_cfg.spawn_max_bots > KAFKA_SPAWN_HARD_CAP ) s_cfg.spawn_max_bots = KAFKA_SPAWN_HARD_CAP;
@@ -340,6 +409,36 @@ static const char *Kafka_ResolvePickupTopic( itemType_t giType ) {
 		break;
 	}
 	return s_cfg.topic_pickups;
+}
+
+static const char *Kafka_ResolveMatchTopic( const char *eventType ) {
+	if ( Q_stricmp( eventType, "match_start" ) == 0 && s_cfg.topic_matches_start[0] )
+		return s_cfg.topic_matches_start;
+	if ( Q_stricmp( eventType, "match_end" ) == 0 && s_cfg.topic_matches_end[0] )
+		return s_cfg.topic_matches_end;
+	return s_cfg.topic_matches;
+}
+
+static const char *Kafka_ResolveObjectiveTopic( const char *objType ) {
+	if ( Q_stricmp( objType, "flag_taken" ) == 0 && s_cfg.topic_objectives_flag_taken[0] )
+		return s_cfg.topic_objectives_flag_taken;
+	if ( Q_stricmp( objType, "flag_captured" ) == 0 && s_cfg.topic_objectives_flag_captured[0] )
+		return s_cfg.topic_objectives_flag_captured;
+	if ( Q_stricmp( objType, "flag_returned" ) == 0 && s_cfg.topic_objectives_flag_returned[0] )
+		return s_cfg.topic_objectives_flag_returned;
+	if ( Q_stricmp( objType, "flag_auto_returned" ) == 0 && s_cfg.topic_objectives_flag_auto_returned[0] )
+		return s_cfg.topic_objectives_flag_auto_returned;
+	return s_cfg.topic_objectives;
+}
+
+static const char *Kafka_ResolveSessionTopic( const char *eventType ) {
+	if ( Q_stricmp( eventType, "client_join" ) == 0 && s_cfg.topic_sessions_client_join[0] )
+		return s_cfg.topic_sessions_client_join;
+	if ( Q_stricmp( eventType, "client_disconnect" ) == 0 && s_cfg.topic_sessions_client_disconnect[0] )
+		return s_cfg.topic_sessions_client_disconnect;
+	if ( Q_stricmp( eventType, "client_chat" ) == 0 && s_cfg.topic_sessions_client_chat[0] )
+		return s_cfg.topic_sessions_client_chat;
+	return s_cfg.topic_sessions;
 }
 
 /* ---------- JSON escaping & Q3 string helpers ---------- */
@@ -625,6 +724,9 @@ void G_Kafka_Init( void ) {
 
 	s_deathSeq = 0;
 	s_pickupSeq = 0;
+	s_matchSeq = 0;
+	s_objectiveSeq = 0;
+	s_sessionSeq = 0;
 	memset( s_spawnedBotActive, 0, sizeof(s_spawnedBotActive) );
 	memset( s_spawnedBotKickTime, 0, sizeof(s_spawnedBotKickTime) );
 	s_activeSpawnedBots = 0;
@@ -641,6 +743,7 @@ void G_Kafka_Init( void ) {
 	}
 
 	Kafka_StartProducer();
+	G_Kafka_RecordMatchStart();
 }
 
 void G_Kafka_Reconnect( void ) {
@@ -786,10 +889,13 @@ static int Kafka_ParseSpawnMessage(
 }
 #endif
 
+static void Kafka_RecordClientDisconnectEvent( int clientNum );
+
 void G_Kafka_OnClientDisconnect( int clientNum ) {
 	if ( clientNum < 0 || clientNum >= MAX_CLIENTS ) {
 		return;
 	}
+	Kafka_RecordClientDisconnectEvent( clientNum );
 	if ( s_spawnedBotActive[clientNum] ) {
 		s_spawnedBotActive[clientNum] = qfalse;
 		s_spawnedBotKickTime[clientNum] = 0;
@@ -1397,5 +1503,473 @@ void G_Kafka_RecordPickup(
 		G_Printf( "[KafkaMod][%s] #%d (%s) %s picked up %s (%s) on %s\n",
 			targetTopic, s_pickupSeq, eventType,
 			pickerClean, itemNameEsc, category, mapName );
+	}
+}
+
+/* ---------- Match lifecycle & scoreboard events ---------- */
+void G_Kafka_RecordMatchStart( void ) {
+	char mapName[64], mapTitleRaw[128], mapTitleEsc[256];
+	char hostNameRaw[128], hostNameEsc[256];
+	char isoTime[40];
+	long long epochMs = 0;
+	char json[1600];
+	const char *targetTopic;
+
+	if ( !s_cfg.enabled || !s_cfg.matches_enabled ) return;
+
+	s_matchSeq++;
+	targetTopic = Kafka_ResolveMatchTopic( "match_start" );
+	Kafka_GetWallClock( isoTime, sizeof(isoTime), &epochMs );
+
+	trap_Cvar_VariableStringBuffer( "mapname", mapName, sizeof(mapName) );
+	if ( !mapName[0] ) Q_strncpyz( mapName, "unknown", sizeof(mapName) );
+	trap_GetConfigstring( CS_MESSAGE, mapTitleRaw, sizeof(mapTitleRaw) );
+	Kafka_JsonEscape( mapTitleRaw, mapTitleEsc, sizeof(mapTitleEsc) );
+	trap_Cvar_VariableStringBuffer( "sv_hostname", hostNameRaw, sizeof(hostNameRaw) );
+	Kafka_JsonEscape( hostNameRaw, hostNameEsc, sizeof(hostNameEsc) );
+
+	Com_sprintf( json, sizeof(json),
+		"{"
+		"\"schema_version\":1,"
+		"\"event_category\":\"match\","
+		"\"match_id\":\"%s\","
+		"\"event_seq\":%d,"
+		"\"event_type\":\"match_start\","
+		"\"timestamp_utc\":\"%s\","
+		"\"timestamp_ms\":%lld,"
+		"\"server_time_ms\":%d,"
+		"\"map\":{\"name\":\"%s\",\"title\":\"%s\"},"
+		"\"game\":{"
+			"\"gametype_id\":%d,"
+			"\"gametype\":\"%s\","
+			"\"hostname\":\"%s\","
+			"\"fraglimit\":%d,"
+			"\"timelimit\":%d,"
+			"\"capturelimit\":%d,"
+			"\"maxclients\":%d,"
+			"\"bot_skill\":%d"
+		"}"
+		"}",
+		s_matchId, s_matchSeq, isoTime, epochMs, level.time,
+		mapName, mapTitleEsc,
+		g_gametype.integer, Kafka_GametypeName( g_gametype.integer ), hostNameEsc,
+		g_fraglimit.integer, g_timelimit.integer, g_capturelimit.integer,
+		level.maxclients, trap_Cvar_VariableIntegerValue( "g_spSkill" )
+	);
+
+#ifndef Q3_VM
+	if ( s_kafkaProducer && targetTopic && targetTopic[0] ) {
+		kafka_producer_enqueue( s_kafkaProducer, targetTopic, mapName, json, strlen( json ), (int64_t)epochMs );
+	}
+#endif
+	Kafka_AppendLocalJsonl( json );
+
+	if ( s_cfg.debug ) {
+		G_Printf( "[KafkaMod][%s] #%d (match_start) map=%s gametype=%s\n",
+			targetTopic, s_matchSeq, mapName, Kafka_GametypeName( g_gametype.integer ) );
+	}
+}
+
+void G_Kafka_RecordMatchEnd( void ) {
+	char mapName[64], mapTitleRaw[128], mapTitleEsc[256];
+	char hostNameRaw[128], hostNameEsc[256];
+	char isoTime[40];
+	long long epochMs = 0;
+	char board[2600];
+	char entry[320];
+	char json[3900];
+	const char *targetTopic;
+	int i, rank = 0;
+	int durationMs = level.time - level.startTime;
+
+	if ( !s_cfg.enabled || !s_cfg.matches_enabled ) return;
+	if ( durationMs < 0 ) durationMs = 0;
+
+	s_matchSeq++;
+	targetTopic = Kafka_ResolveMatchTopic( "match_end" );
+	Kafka_GetWallClock( isoTime, sizeof(isoTime), &epochMs );
+
+	trap_Cvar_VariableStringBuffer( "mapname", mapName, sizeof(mapName) );
+	if ( !mapName[0] ) Q_strncpyz( mapName, "unknown", sizeof(mapName) );
+	trap_GetConfigstring( CS_MESSAGE, mapTitleRaw, sizeof(mapTitleRaw) );
+	Kafka_JsonEscape( mapTitleRaw, mapTitleEsc, sizeof(mapTitleEsc) );
+	trap_Cvar_VariableStringBuffer( "sv_hostname", hostNameRaw, sizeof(hostNameRaw) );
+	Kafka_JsonEscape( hostNameRaw, hostNameEsc, sizeof(hostNameEsc) );
+
+	Q_strncpyz( board, "[", sizeof(board) );
+	for ( i = 0; i < level.numConnectedClients; i++ ) {
+		int cnum = level.sortedClients[i];
+		gclient_t *cl = &level.clients[cnum];
+		gentity_t *ent = &g_entities[cnum];
+		char clean[64], nameEsc[128];
+		int accPct = 0;
+
+		if ( cl->pers.connected != CON_CONNECTED ) continue;
+		if ( cl->accuracy_shots > 0 ) {
+			accPct = (cl->accuracy_hits * 100) / cl->accuracy_shots;
+		}
+		Kafka_CleanName( cl->pers.netname, clean, sizeof(clean) );
+		Kafka_JsonEscape( clean, nameEsc, sizeof(nameEsc) );
+		rank++;
+
+		Com_sprintf( entry, sizeof(entry),
+			"%s{\"rank\":%d,\"client_num\":%d,\"name\":\"%s\",\"is_bot\":%s,\"team\":\"%s\","
+			"\"score\":%d,\"deaths\":%d,\"accuracy_pct\":%d,\"captures\":%d,\"impressive\":%d,\"excellent\":%d,\"gauntlet\":%d}",
+			(rank > 1) ? "," : "",
+			rank, cnum, nameEsc,
+			(ent->r.svFlags & SVF_BOT) ? "true" : "false",
+			Kafka_TeamName( cl->sess.sessionTeam ),
+			cl->ps.persistant[PERS_SCORE],
+			cl->ps.persistant[PERS_KILLED],
+			accPct,
+			cl->ps.persistant[PERS_CAPTURES],
+			cl->ps.persistant[PERS_IMPRESSIVE_COUNT],
+			cl->ps.persistant[PERS_EXCELLENT_COUNT],
+			cl->ps.persistant[PERS_GAUNTLET_FRAG_COUNT]
+		);
+		if ( strlen( board ) + strlen( entry ) + 2 < sizeof(board) ) {
+			Q_strcat( board, sizeof(board), entry );
+		}
+	}
+	Q_strcat( board, sizeof(board), "]" );
+
+	Com_sprintf( json, sizeof(json),
+		"{"
+		"\"schema_version\":1,"
+		"\"event_category\":\"match\","
+		"\"match_id\":\"%s\","
+		"\"event_seq\":%d,"
+		"\"event_type\":\"match_end\","
+		"\"timestamp_utc\":\"%s\","
+		"\"timestamp_ms\":%lld,"
+		"\"match_duration_ms\":%d,"
+		"\"server_time_ms\":%d,"
+		"\"map\":{\"name\":\"%s\",\"title\":\"%s\"},"
+		"\"game\":{"
+			"\"gametype_id\":%d,"
+			"\"gametype\":\"%s\","
+			"\"hostname\":\"%s\","
+			"\"fraglimit\":%d,"
+			"\"timelimit\":%d,"
+			"\"capturelimit\":%d,"
+			"\"team_scores\":{\"red\":%d,\"blue\":%d}"
+		"},"
+		"\"scoreboard\":%s"
+		"}",
+		s_matchId, s_matchSeq, isoTime, epochMs, durationMs, level.time,
+		mapName, mapTitleEsc,
+		g_gametype.integer, Kafka_GametypeName( g_gametype.integer ), hostNameEsc,
+		g_fraglimit.integer, g_timelimit.integer, g_capturelimit.integer,
+		level.teamScores[TEAM_RED], level.teamScores[TEAM_BLUE],
+		board
+	);
+
+#ifndef Q3_VM
+	if ( s_kafkaProducer && targetTopic && targetTopic[0] ) {
+		kafka_producer_enqueue( s_kafkaProducer, targetTopic, mapName, json, strlen( json ), (int64_t)epochMs );
+	}
+#endif
+	Kafka_AppendLocalJsonl( json );
+
+	if ( s_cfg.debug ) {
+		G_Printf( "[KafkaMod][%s] #%d (match_end) map=%s duration=%dms players=%d\n",
+			targetTopic, s_matchSeq, mapName, durationMs, rank );
+	}
+}
+
+/* ---------- CTF & Team Objective events ---------- */
+void G_Kafka_RecordObjective( const char *objectiveType, gentity_t *actor, int flagTeam, vec3_t pos ) {
+	char mapName[64], mapTitleRaw[128], mapTitleEsc[256];
+	char isoTime[40];
+	long long epochMs = 0;
+	char actorClean[64] = "<server>", actorEsc[128] = "<server>";
+	char keyBuf[128];
+	char json[2048];
+	const char *targetTopic;
+	qboolean hasActor = (actor && actor->client) ? qtrue : qfalse;
+	qboolean actorIsBot = (hasActor && (actor->r.svFlags & SVF_BOT)) ? qtrue : qfalse;
+	qboolean playerInvolved = (hasActor && !actorIsBot) ? qtrue : qfalse;
+	int matchTimeMs = level.time - level.startTime;
+
+	if ( !s_cfg.enabled || !s_cfg.objectives_enabled || !objectiveType ) return;
+	if ( s_cfg.player_only && !playerInvolved ) return;
+	if ( matchTimeMs < 0 ) matchTimeMs = 0;
+
+	s_objectiveSeq++;
+	targetTopic = Kafka_ResolveObjectiveTopic( objectiveType );
+	Kafka_GetWallClock( isoTime, sizeof(isoTime), &epochMs );
+
+	trap_Cvar_VariableStringBuffer( "mapname", mapName, sizeof(mapName) );
+	if ( !mapName[0] ) Q_strncpyz( mapName, "unknown", sizeof(mapName) );
+	trap_GetConfigstring( CS_MESSAGE, mapTitleRaw, sizeof(mapTitleRaw) );
+	Kafka_JsonEscape( mapTitleRaw, mapTitleEsc, sizeof(mapTitleEsc) );
+
+	if ( hasActor ) {
+		Kafka_CleanName( actor->client->pers.netname, actorClean, sizeof(actorClean) );
+		Kafka_JsonEscape( actorClean, actorEsc, sizeof(actorEsc) );
+	}
+
+	Com_sprintf( json, sizeof(json),
+		"{"
+		"\"schema_version\":1,"
+		"\"event_category\":\"objective\","
+		"\"match_id\":\"%s\","
+		"\"event_seq\":%d,"
+		"\"event_type\":\"%s\","
+		"\"player_involved\":%s,"
+		"\"timestamp_utc\":\"%s\","
+		"\"timestamp_ms\":%lld,"
+		"\"match_time_ms\":%d,"
+		"\"map\":{\"name\":\"%s\",\"title\":\"%s\"},"
+		"\"game\":{\"gametype_id\":%d,\"gametype\":\"%s\",\"team_scores\":{\"red\":%d,\"blue\":%d}},"
+		"\"objective\":{\"type\":\"%s\",\"flag_team\":\"%s\",\"position\":{\"x\":%.1f,\"y\":%.1f,\"z\":%.1f}},"
+		"\"actor\":{\"client_num\":%d,\"name\":\"%s\",\"is_bot\":%s,\"team\":\"%s\",\"score\":%d,\"captures\":%d,\"health\":%d,\"armor\":%d}"
+		"}",
+		s_matchId, s_objectiveSeq, objectiveType,
+		playerInvolved ? "true" : "false",
+		isoTime, epochMs, matchTimeMs,
+		mapName, mapTitleEsc,
+		g_gametype.integer, Kafka_GametypeName( g_gametype.integer ),
+		level.teamScores[TEAM_RED], level.teamScores[TEAM_BLUE],
+		objectiveType, Kafka_TeamName( (team_t)flagTeam ),
+		pos ? pos[0] : 0.0f, pos ? pos[1] : 0.0f, pos ? pos[2] : 0.0f,
+		hasActor ? actor->s.number : -1,
+		actorEsc,
+		actorIsBot ? "true" : "false",
+		hasActor ? Kafka_TeamName( actor->client->sess.sessionTeam ) : "none",
+		hasActor ? actor->client->ps.persistant[PERS_SCORE] : 0,
+		hasActor ? actor->client->ps.persistant[PERS_CAPTURES] : 0,
+		hasActor ? actor->health : 0,
+		hasActor ? actor->client->ps.stats[STAT_ARMOR] : 0
+	);
+
+	Com_sprintf( keyBuf, sizeof(keyBuf), "%s:%s", mapName, actorClean );
+
+#ifndef Q3_VM
+	if ( s_kafkaProducer && targetTopic && targetTopic[0] ) {
+		kafka_producer_enqueue( s_kafkaProducer, targetTopic, keyBuf, json, strlen( json ), (int64_t)epochMs );
+	}
+#endif
+	Kafka_AppendLocalJsonl( json );
+
+	if ( s_cfg.debug ) {
+		G_Printf( "[KafkaMod][%s] #%d (%s) actor=%s flag=%s on %s\n",
+			targetTopic, s_objectiveSeq, objectiveType, actorClean, Kafka_TeamName( (team_t)flagTeam ), mapName );
+	}
+}
+
+/* ---------- Player session & chat events ---------- */
+void G_Kafka_RecordClientJoin( int clientNum ) {
+	gentity_t *ent;
+	gclient_t *cl;
+	char mapName[64], isoTime[40];
+	long long epochMs = 0;
+	char clean[64], nameEsc[128], rawEsc[128];
+	char userinfo[MAX_INFO_STRING], modelEsc[128], skillEsc[32];
+	char keyBuf[128], json[1600];
+	const char *targetTopic;
+	qboolean isBot;
+
+	if ( !s_cfg.enabled || !s_cfg.sessions_enabled ) return;
+	if ( clientNum < 0 || clientNum >= MAX_CLIENTS ) return;
+
+	ent = &g_entities[clientNum];
+	cl = &level.clients[clientNum];
+	if ( !ent->inuse || !cl ) return;
+
+	isBot = (ent->r.svFlags & SVF_BOT) ? qtrue : qfalse;
+	if ( s_cfg.player_only && isBot ) return;
+
+	s_sessionSeq++;
+	targetTopic = Kafka_ResolveSessionTopic( "client_join" );
+	Kafka_GetWallClock( isoTime, sizeof(isoTime), &epochMs );
+	trap_Cvar_VariableStringBuffer( "mapname", mapName, sizeof(mapName) );
+	if ( !mapName[0] ) Q_strncpyz( mapName, "unknown", sizeof(mapName) );
+
+	Kafka_CleanName( cl->pers.netname, clean, sizeof(clean) );
+	Kafka_JsonEscape( clean, nameEsc, sizeof(nameEsc) );
+	Kafka_JsonEscape( cl->pers.netname, rawEsc, sizeof(rawEsc) );
+	trap_GetUserinfo( clientNum, userinfo, sizeof(userinfo) );
+	Kafka_JsonEscape( Info_ValueForKey( userinfo, "model" ), modelEsc, sizeof(modelEsc) );
+	Kafka_JsonEscape( Info_ValueForKey( userinfo, "skill" ), skillEsc, sizeof(skillEsc) );
+
+	Com_sprintf( json, sizeof(json),
+		"{"
+		"\"schema_version\":1,"
+		"\"event_category\":\"session\","
+		"\"match_id\":\"%s\","
+		"\"event_seq\":%d,"
+		"\"event_type\":\"client_join\","
+		"\"player_involved\":%s,"
+		"\"timestamp_utc\":\"%s\","
+		"\"timestamp_ms\":%lld,"
+		"\"server_time_ms\":%d,"
+		"\"map\":{\"name\":\"%s\"},"
+		"\"client\":{\"client_num\":%d,\"name\":\"%s\",\"raw_name\":\"%s\",\"is_bot\":%s,\"team\":\"%s\",\"model\":\"%s\",\"bot_skill\":\"%s\"}"
+		"}",
+		s_matchId, s_sessionSeq,
+		isBot ? "false" : "true",
+		isoTime, epochMs, level.time, mapName,
+		clientNum, nameEsc, rawEsc,
+		isBot ? "true" : "false",
+		Kafka_TeamName( cl->sess.sessionTeam ),
+		modelEsc, skillEsc
+	);
+
+	Com_sprintf( keyBuf, sizeof(keyBuf), "%s:%s", mapName, clean );
+
+#ifndef Q3_VM
+	if ( s_kafkaProducer && targetTopic && targetTopic[0] ) {
+		kafka_producer_enqueue( s_kafkaProducer, targetTopic, keyBuf, json, strlen( json ), (int64_t)epochMs );
+	}
+#endif
+	Kafka_AppendLocalJsonl( json );
+
+	if ( s_cfg.debug ) {
+		G_Printf( "[KafkaMod][%s] #%d (client_join) %s (bot=%d) on %s\n",
+			targetTopic, s_sessionSeq, clean, isBot, mapName );
+	}
+}
+
+static void Kafka_RecordClientDisconnectEvent( int clientNum ) {
+	gentity_t *ent;
+	gclient_t *cl;
+	char mapName[64], isoTime[40];
+	long long epochMs = 0;
+	char clean[64], nameEsc[128];
+	char keyBuf[128], json[1600];
+	const char *targetTopic;
+	qboolean isBot;
+	int playTimeMs, accPct = 0;
+
+	if ( !s_cfg.enabled || !s_cfg.sessions_enabled ) return;
+	if ( clientNum < 0 || clientNum >= MAX_CLIENTS ) return;
+
+	ent = &g_entities[clientNum];
+	cl = ent->client;
+	if ( !cl || cl->pers.connected != CON_CONNECTED ) return;
+
+	isBot = (ent->r.svFlags & SVF_BOT) ? qtrue : qfalse;
+	if ( s_cfg.player_only && isBot ) return;
+
+	s_sessionSeq++;
+	targetTopic = Kafka_ResolveSessionTopic( "client_disconnect" );
+	Kafka_GetWallClock( isoTime, sizeof(isoTime), &epochMs );
+	trap_Cvar_VariableStringBuffer( "mapname", mapName, sizeof(mapName) );
+	if ( !mapName[0] ) Q_strncpyz( mapName, "unknown", sizeof(mapName) );
+
+	Kafka_CleanName( cl->pers.netname, clean, sizeof(clean) );
+	Kafka_JsonEscape( clean, nameEsc, sizeof(nameEsc) );
+	playTimeMs = level.time - cl->pers.enterTime;
+	if ( playTimeMs < 0 ) playTimeMs = 0;
+	if ( cl->accuracy_shots > 0 ) {
+		accPct = (cl->accuracy_hits * 100) / cl->accuracy_shots;
+	}
+
+	Com_sprintf( json, sizeof(json),
+		"{"
+		"\"schema_version\":1,"
+		"\"event_category\":\"session\","
+		"\"match_id\":\"%s\","
+		"\"event_seq\":%d,"
+		"\"event_type\":\"client_disconnect\","
+		"\"player_involved\":%s,"
+		"\"timestamp_utc\":\"%s\","
+		"\"timestamp_ms\":%lld,"
+		"\"server_time_ms\":%d,"
+		"\"map\":{\"name\":\"%s\"},"
+		"\"client\":{\"client_num\":%d,\"name\":\"%s\",\"is_bot\":%s,\"team\":\"%s\",\"score\":%d,\"deaths\":%d,\"accuracy_pct\":%d,\"play_time_ms\":%d}"
+		"}",
+		s_matchId, s_sessionSeq,
+		isBot ? "false" : "true",
+		isoTime, epochMs, level.time, mapName,
+		clientNum, nameEsc,
+		isBot ? "true" : "false",
+		Kafka_TeamName( cl->sess.sessionTeam ),
+		cl->ps.persistant[PERS_SCORE],
+		cl->ps.persistant[PERS_KILLED],
+		accPct, playTimeMs
+	);
+
+	Com_sprintf( keyBuf, sizeof(keyBuf), "%s:%s", mapName, clean );
+
+#ifndef Q3_VM
+	if ( s_kafkaProducer && targetTopic && targetTopic[0] ) {
+		kafka_producer_enqueue( s_kafkaProducer, targetTopic, keyBuf, json, strlen( json ), (int64_t)epochMs );
+	}
+#endif
+	Kafka_AppendLocalJsonl( json );
+
+	if ( s_cfg.debug ) {
+		G_Printf( "[KafkaMod][%s] #%d (client_disconnect) %s score=%d deaths=%d\n",
+			targetTopic, s_sessionSeq, clean, cl->ps.persistant[PERS_SCORE], cl->ps.persistant[PERS_KILLED] );
+	}
+}
+
+void G_Kafka_RecordChat( gentity_t *ent, gentity_t *target, int mode, const char *chatText ) {
+	char mapName[64], isoTime[40];
+	long long epochMs = 0;
+	char senderClean[64], senderEsc[128];
+	char targetClean[64] = "", targetEsc[128] = "";
+	char msgEsc[512];
+	char keyBuf[128], json[1800];
+	const char *targetTopic, *modeStr;
+	qboolean isBot;
+
+	if ( !s_cfg.enabled || !s_cfg.sessions_enabled ) return;
+	if ( !ent || !ent->client || !chatText ) return;
+
+	isBot = (ent->r.svFlags & SVF_BOT) ? qtrue : qfalse;
+	if ( s_cfg.player_only && isBot ) return;
+
+	s_sessionSeq++;
+	targetTopic = Kafka_ResolveSessionTopic( "client_chat" );
+	Kafka_GetWallClock( isoTime, sizeof(isoTime), &epochMs );
+	trap_Cvar_VariableStringBuffer( "mapname", mapName, sizeof(mapName) );
+	if ( !mapName[0] ) Q_strncpyz( mapName, "unknown", sizeof(mapName) );
+
+	modeStr = (mode == SAY_TEAM) ? "team" : ((mode == SAY_TELL) ? "tell" : "all");
+	Kafka_CleanName( ent->client->pers.netname, senderClean, sizeof(senderClean) );
+	Kafka_JsonEscape( senderClean, senderEsc, sizeof(senderEsc) );
+	if ( target && target->client ) {
+		Kafka_CleanName( target->client->pers.netname, targetClean, sizeof(targetClean) );
+		Kafka_JsonEscape( targetClean, targetEsc, sizeof(targetEsc) );
+	}
+	Kafka_JsonEscape( chatText, msgEsc, sizeof(msgEsc) );
+
+	Com_sprintf( json, sizeof(json),
+		"{"
+		"\"schema_version\":1,"
+		"\"event_category\":\"session\","
+		"\"match_id\":\"%s\","
+		"\"event_seq\":%d,"
+		"\"event_type\":\"client_chat\","
+		"\"player_involved\":%s,"
+		"\"timestamp_utc\":\"%s\","
+		"\"timestamp_ms\":%lld,"
+		"\"server_time_ms\":%d,"
+		"\"map\":{\"name\":\"%s\"},"
+		"\"chat\":{\"mode\":\"%s\",\"sender_client_num\":%d,\"sender\":\"%s\",\"is_bot\":%s,\"recipient\":\"%s\",\"message\":\"%s\"}"
+		"}",
+		s_matchId, s_sessionSeq,
+		isBot ? "false" : "true",
+		isoTime, epochMs, level.time, mapName,
+		modeStr, ent->s.number, senderEsc,
+		isBot ? "true" : "false",
+		targetEsc, msgEsc
+	);
+
+	Com_sprintf( keyBuf, sizeof(keyBuf), "%s:%s", mapName, senderClean );
+
+#ifndef Q3_VM
+	if ( s_kafkaProducer && targetTopic && targetTopic[0] ) {
+		kafka_producer_enqueue( s_kafkaProducer, targetTopic, keyBuf, json, strlen( json ), (int64_t)epochMs );
+	}
+#endif
+	Kafka_AppendLocalJsonl( json );
+
+	if ( s_cfg.debug ) {
+		G_Printf( "[KafkaMod][%s] #%d (client_chat/%s) %s: %s\n",
+			targetTopic, s_sessionSeq, modeStr, senderClean, msgEsc );
 	}
 }
