@@ -15,7 +15,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: C strict compile check (kafka_wire + unit test)
         run: |
@@ -39,7 +39,7 @@ jobs:
           echo "Naming check passed (0 legacy references)."
 
       - name: Setup Node.js for Docs check
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
