@@ -32,7 +32,7 @@ jobs:
 
       - name: Project naming consistency check (q3kafka)
         run: |
-          if grep -rn "kafkaq3" . --exclude-dir=.git --exclude-dir=docs/node_modules --exclude-dir=docs/build --exclude-dir=build --exclude=".github/workflows/quality-gates.yml"; then
+          if grep -rn "kafkaq3" . --exclude-dir=.git --exclude-dir=docs/node_modules --exclude-dir=docs/build --exclude-dir=build --exclude="quality-gates.yml"; then
             echo "ERROR: Found legacy 'kafkaq3' reference!"
             exit 1
           fi
