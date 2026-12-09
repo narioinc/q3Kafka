@@ -84,12 +84,13 @@ Every commit to `main` automatically builds and publishes zero-dependency releas
 
 | Release Bundle | Target Engine & Platform | Binary |
 |---|---|---|
-| **`q3kafka-universal.zip`** | **All platforms below in one zip** | All 5 binaries |
+| **`q3kafka-universal.zip`** | **All Windows & Linux platforms below in one zip** | All 4 binaries |
 | `q3kafka-win-x86.zip` | Vanilla Quake III Arena 1.32 (Windows & Linux Proton/Wine) & 32-bit `ioquake3` | `qagamex86.dll` |
 | `q3kafka-win-x86_64.zip` | 64-bit Windows `ioquake3` | `qagamex86_64.dll` |
 | `q3kafka-linux-x86_64.zip` | 64-bit Linux `ioquake3`, Steam Deck, Docker `ioq3ded` | `qagamex86_64.so` |
 | `q3kafka-linux-arm64.zip` | ARM64 Linux `ioquake3` (Raspberry Pi 4/5, ARM cloud servers) | `qagameaarch64.so` |
-| `q3kafka-macos-arm64.zip` | macOS Apple Silicon (M1–M4) `ioquake3` | `qagamearm64.dylib` |
+
+> **macOS (Apple Silicon) users**: Pre-built macOS bundles are not published in GitHub Releases; see **Step 3** below to build `qagamearm64.dylib` locally with Homebrew (`brew install mbedtls`) and `make macos-arm64`.
 
 1. Download your platform zip (or **`q3kafka-universal.zip`**) from [GitHub Releases](https://github.com/narioinc/q3Kafka/releases/latest).
 2. Extract it directly into your existing `Quake 3 Arena/` or `ioquake3/` directory (creates `q3kafka/`).

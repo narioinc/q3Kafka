@@ -13,12 +13,15 @@ Every commit to `main` automatically builds and publishes zero-dependency releas
 
 | Release Bundle | Engine & Platform | Binary Included |
 |---|---|---|
-| **`q3kafka-universal.zip`** | **All platforms below in one archive** | All 5 binaries |
+| **`q3kafka-universal.zip`** | **All Windows & Linux platforms below in one archive** | All 4 binaries |
 | `q3kafka-win-x86.zip` | Vanilla Quake III Arena 1.32 (Windows & Linux Proton/Wine) & 32-bit `ioquake3` | `qagamex86.dll` |
 | `q3kafka-win-x86_64.zip` | 64-bit Windows `ioquake3` | `qagamex86_64.dll` |
 | `q3kafka-linux-x86_64.zip` | 64-bit Linux `ioquake3`, Steam Deck, Docker `ioq3ded` | `qagamex86_64.so` |
 | `q3kafka-linux-arm64.zip` | ARM64 Linux `ioquake3` (Raspberry Pi 4/5, AWS Graviton / ARM servers) | `qagameaarch64.so` |
-| `q3kafka-macos-arm64.zip` | macOS Apple Silicon (M1/M2/M3/M4) `ioquake3` | `qagamearm64.dylib` |
+
+:::note macOS Users
+Pre-built macOS bundles are not included in GitHub Releases. macOS Apple Silicon users can build `qagamearm64.dylib` locally in a few commands — see [Building on macOS (Apple Silicon)](#building-on-macos-apple-silicon) below.
+:::
 
 ## Option 1: Install from Pre-Built Release Bundle (Recommended)
 
@@ -77,6 +80,18 @@ make bundle-all-docker      # All 4 above
 
 # 3. Install vanilla x86 DLL into your Quake 3 Arena directory:
 make install Q3_DIR="/path/to/Quake 3 Arena"
+```
+
+### Building on macOS (Apple Silicon)
+
+```bash
+brew install mbedtls
+make macos-arm64 MBEDTLS_MACOS_PREFIX="$(brew --prefix mbedtls)"
+
+# Copy into your macOS ioquake3 folder:
+mkdir -p "$HOME/Library/Application Support/Quake3/q3kafka"
+cp build/q3kafka/qagamearm64.dylib build/q3kafka/kafka.conf build/q3kafka/description.txt \
+   "$HOME/Library/Application Support/Quake3/q3kafka/"
 ```
 
 ### Optional: Run Producer Unit Tests

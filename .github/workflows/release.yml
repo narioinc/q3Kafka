@@ -10,8 +10,8 @@ permissions:
   contents: write
 
 jobs:
-  build-linux-and-windows:
-    name: Build Windows (x86, x86_64) & Linux (x86_64, arm64)
+  build-and-release:
+    name: Build & Release Windows (x86, x86_64) & Linux (x86_64, arm64)
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -55,103 +55,26 @@ jobs:
             echo "All 4 Windows/Linux binaries verified!"
           '
 
-      - name: Upload Windows & Linux artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: dist-linux-windows
-          path: |
-            build/q3kafka/qagamex86.dll
-            build/q3kafka/qagamex86_64.dll
-            build/q3kafka/qagamex86_64.so
-            build/q3kafka/qagameaarch64.so
-            build/dist/q3kafka-win-x86.zip*
-            build/dist/q3kafka-win-x86_64.zip*
-            build/dist/q3kafka-linux-x86_64.zip*
-            build/dist/q3kafka-linux-arm64.zip*
-
-  build-macos-arm64:
-    name: Build macOS (arm64 Apple Silicon)
-    runs-on: macos-latest
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Cache static mbedTLS 3.6.2 (macOS arm64)
-        id: cache-mbedtls
-        uses: actions/cache@v4
-        with:
-          path: /tmp/mbedtls-macos-arm64
-          key: mbedtls-3.6.2-macos-arm64
-
-      - name: Build static mbedTLS 3.6.2 (macOS arm64)
-        if: steps.cache-mbedtls.outputs.cache-hit != 'true'
-        run: |
-          mkdir -p /tmp/src && cd /tmp/src
-          curl -fsSL "https://github.com/Mbed-TLS/mbedtls/releases/download/mbedtls-3.6.2/mbedtls-3.6.2.tar.bz2" -o mbedtls.tar.bz2
-          tar -xjf mbedtls.tar.bz2
-          cd mbedtls-3.6.2
-          cmake -S . -B build-macos \
-            -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
-            -DCMAKE_OSX_ARCHITECTURES=arm64 \
-            -DCMAKE_C_FLAGS="-O2 -fPIC" \
-            -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
-            -DCMAKE_INSTALL_PREFIX=/tmp/mbedtls-macos-arm64 \
-            -DMBEDTLS_FATAL_WARNINGS=OFF \
-            -DENABLE_TESTING=OFF -DENABLE_PROGRAMS=OFF \
-            -DUSE_STATIC_MBEDTLS_LIBRARY=ON -DUSE_SHARED_MBEDTLS_LIBRARY=OFF
-          cmake --build build-macos -j"$(sysctl -n hw.ncpu)"
-          cmake --install build-macos
-
-      - name: Build qagamearm64.dylib and bundle
-        run: |
-          make bundle-macos-arm64 MBEDTLS_MACOS_PREFIX=/tmp/mbedtls-macos-arm64
-          file build/q3kafka/qagamearm64.dylib | grep -q "arm64"
-          nm -gU build/q3kafka/qagamearm64.dylib | grep -q "_dllEntry"
-          nm -gU build/q3kafka/qagamearm64.dylib | grep -q "_vmMain"
-          ls -lh build/dist/
-
-      - name: Upload macOS arm64 artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: dist-macos-arm64
-          path: |
-            build/q3kafka/qagamearm64.dylib
-            build/dist/q3kafka-macos-arm64.zip*
-
-  release:
-    name: Package Universal Bundle & Publish GitHub Release
-    needs: [build-linux-and-windows, build-macos-arm64]
-    if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Download Windows & Linux artifacts
-        uses: actions/download-artifact@v4
-        with:
-          name: dist-linux-windows
-          path: downloaded/linux-windows
-
-      - name: Download macOS arm64 artifact
-        uses: actions/download-artifact@v4
-        with:
-          name: dist-macos-arm64
-          path: downloaded/macos-arm64
-
-      - name: Assemble universal bundle (all 5 architectures)
+      - name: Assemble universal Windows + Linux bundle
         run: |
           mkdir -p release_out stage/q3kafka
-          find downloaded -type f \( -name '*.zip' -o -name '*.zip.sha256' \) -exec cp {} release_out/ \;
-          find downloaded -type f \( -name 'qagame*.dll' -o -name 'qagame*.so' -o -name 'qagame*.dylib' \) -exec cp {} stage/q3kafka/ \;
-          cp mod/q3kafka/kafka.conf mod/q3kafka/kafka.cfg mod/q3kafka/description.txt README.md stage/q3kafka/
-          ls -lh stage/q3kafka/
-
+          cp build/dist/*.zip build/dist/*.zip.sha256 release_out/
+          cp build/q3kafka/qagamex86.dll build/q3kafka/qagamex86_64.dll \
+             build/q3kafka/qagamex86_64.so build/q3kafka/qagameaarch64.so \
+             mod/q3kafka/kafka.conf mod/q3kafka/kafka.cfg mod/q3kafka/description.txt README.md \
+             stage/q3kafka/
           (cd stage && zip -r ../release_out/q3kafka-universal.zip q3kafka/)
           (cd release_out && sha256sum q3kafka-universal.zip > q3kafka-universal.zip.sha256)
           ls -lh release_out/
 
+      - name: Upload workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: q3kafka-release-bundles
+          path: release_out/*
+
       - name: Create GitHub Release for main commit
+        if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -169,12 +92,13 @@ jobs:
 
           | Bundle | Target Engine & Platform | Binary |
           |---|---|---|
-          | **\`q3kafka-universal.zip\`** | **All platforms below in one zip** | All 5 binaries |
-          | \`q3kafka-win-x86.zip\` | Vanilla Quake III Arena 1.32 (Windows & Linux Proton/Wine) & 32-bit ioquake3 | \`qagamex86.dll\` |
+          | **\`q3kafka-universal.zip\`** | **All Windows & Linux platforms below in one zip** | All 4 binaries |
+          | \`q3kafka-win-x86.zip\` | Vanilla Quake III Arena 1.32 (Windows & Linux Proton/Wine) & 32-bit \`ioquake3\` | \`qagamex86.dll\` |
           | \`q3kafka-win-x86_64.zip\` | 64-bit Windows \`ioquake3\` | \`qagamex86_64.dll\` |
           | \`q3kafka-linux-x86_64.zip\` | 64-bit Linux \`ioquake3\` / Steam Deck / Docker \`ioq3ded\` | \`qagamex86_64.so\` |
           | \`q3kafka-linux-arm64.zip\` | ARM64 Linux \`ioquake3\` / Raspberry Pi 4 & 5 / ARM servers | \`qagameaarch64.so\` |
-          | \`q3kafka-macos-arm64.zip\` | macOS Apple Silicon (M1–M4) \`ioquake3\` | \`qagamearm64.dylib\` |
+
+          > **macOS users**: See the [Installation Guide](https://narioinc.github.io/q3Kafka/docs/installation#building-on-macos-apple-silicon) to build \`qagamearm64.dylib\` locally with Homebrew + \`make macos-arm64\`.
 
           ### Quick Install
           1. Download your platform zip (or \`q3kafka-universal.zip\`) below.
